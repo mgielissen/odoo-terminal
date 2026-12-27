@@ -300,8 +300,8 @@ English. Change the language under System > My preferences in Odoo.
 
 ### Colours
 
-Under System > Screen colour, or with `--color`: `green`, `amber`, `white`, `ibm` (IBM 5250) or `mono`
-(the colours of your terminal).
+Under System > Screen colour, or with `--color`: `green`, `amber`, `white`, `ibm` (IBM 5250),
+`mc` (blue, like Midnight Commander) or `mono` (the colours of your terminal).
 
 ### Command line
 

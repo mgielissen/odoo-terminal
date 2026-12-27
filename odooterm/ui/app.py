@@ -662,6 +662,7 @@ class App:
 
     def choose_theme(self) -> None:
         names = {"green": tr("Groen fosfor"), "amber": tr("Amber"), "white": tr("Wit"), "ibm": tr("IBM 5250 (meerkleurig)"),
+                 "mc": "Midnight Commander",
                  "mono": tr("Kleuren van het terminalvenster")}
         choice = self.choose(tr("Schermkleur"), [(k, names[k]) for k in [*THEMES, "mono"]], self.term.theme)
         if choice:

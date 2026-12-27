@@ -24,7 +24,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--db", help=tr("naam van de database; mag weg als de server er maar één heeft"))
     parser.add_argument("--user", help=tr("gebruikersnaam"))
     parser.add_argument("--action", help=tr("open meteen een actie, bijvoorbeeld sale.action_orders"))
-    parser.add_argument("--color", choices=["green", "amber", "white", "ibm", "mono"], help=tr("kleurenschema"))
+    parser.add_argument("--color", choices=["green", "amber", "white", "ibm", "mc", "mono"], help=tr("kleurenschema"))
     parser.add_argument("--config", type=Path, help=tr("ander configuratiebestand"))
     parser.add_argument("--version", action="version", version=f"odoo-term {__version__}")
     return parser

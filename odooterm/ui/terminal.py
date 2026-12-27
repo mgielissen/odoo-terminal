@@ -8,10 +8,10 @@ import sys
 
 from ..values import clean, clip, width
 
-#: per scheme: style -> (256 colour, 8 colour, attribute[, 256 background]); with 8 colours an
-#: own background becomes reverse video
-_G, _W, _C, _R, _Y, _B = (curses.COLOR_GREEN, curses.COLOR_WHITE, curses.COLOR_CYAN, curses.COLOR_RED,
-                          curses.COLOR_YELLOW, curses.COLOR_BLUE)
+#: per scheme: style -> (256 colour, 8 colour, attribute[, 256 background[, 8 background]]); with 8 colours a
+#: background for 256 colours only becomes reverse video
+_G, _W, _C, _R, _Y, _B, _K = (curses.COLOR_GREEN, curses.COLOR_WHITE, curses.COLOR_CYAN, curses.COLOR_RED,
+                              curses.COLOR_YELLOW, curses.COLOR_BLUE, curses.COLOR_BLACK)
 N, B, U, V = curses.A_NORMAL, curses.A_BOLD, curses.A_UNDERLINE, curses.A_REVERSE
 BLACK = 16
 
@@ -26,6 +26,11 @@ def _single(normal: int, bright: int, dim: int, base: int, bar: int, panel: int)
             "barlow": (dim, base, N, panel), "panel": (normal, base, N, panel)}
 
 
+def _on(full: int, basic: int, styles: dict[str, tuple]) -> dict:
+    """Styles on a coloured background, except those that have their own."""
+    return {style: (*look, full, basic) if len(look) == 3 else look for style, look in styles.items()}
+
+
 THEMES: dict[str, dict] = {
     "green": _single(40, 120, 28, _G, 22, 233),
     "amber": _single(214, 222, 136, _Y, 58, 233),
@@ -36,6 +41,24 @@ THEMES: dict[str, dict] = {
             "info": (51, _C, N), "key": (75, _B, N), "box": (75, _B, N),
             "edit": (231, _W, B | U, 24), "bar": (153, _C, N, 18), "barkey": (231, _C, B, 18),
             "barlow": (67, _C, N, 17), "panel": (40, _G, N, 17)},
+    "mc": _on(19, _B, {
+        "text": (252, _W, N), "bright": (231, _W, B), "dim": (110, _C, N), "title": (231, _W, B), "head": (227, _Y, B),
+        "field": (87, _C, B | U), "searchhint": (110, _C, U), "value": (87, _C, B), "cursor": (BLACK, _K, N, 37, _C),
+        "input": (231, _W, B, 30, _K), "error": (231, _W, B, 124, _R), "danger": (217, _R, B), "warn": (227, _Y, B),
+        "good": (120, _G, B), "info": (87, _C, B), "key": (252, _W, N), "box": (252, _W, N),
+        "edit": (BLACK, _K, N, 37, _C), "bar": (BLACK, _K, N, 37, _C), "barkey": (231, _W, B, BLACK, _K),
+        "barlow": (238, _K, N, 37, _C), "panel": (252, _W, N)}),
+}
+
+#: the same for the dialogs of a scheme that gives them other colours and not just another background
+RAISED: dict[str, dict] = {
+    "mc": _on(251, _W, {
+        "text": (BLACK, _K, N), "bright": (18, _B, N), "dim": (240, _K, N), "title": (18, _B, N), "head": (18, _B, U),
+        "field": (18, _B, U), "searchhint": (240, _K, U), "value": (18, _B, N), "cursor": (BLACK, _K, N, 37, _C),
+        "input": (231, _W, B, 30, _K), "error": (231, _W, B, 124, _R), "danger": (124, _R, N), "warn": (88, _R, N),
+        "good": (22, _K, N), "info": (18, _B, N), "key": (18, _B, N), "box": (BLACK, _K, N),
+        "edit": (BLACK, _K, N, 37, _C), "bar": (BLACK, _K, N, 37, _C), "barkey": (231, _W, B, BLACK, _K),
+        "barlow": (238, _K, N, 37, _C), "panel": (BLACK, _K, N)}),
 }
 
 _NAMED = {
@@ -73,7 +96,8 @@ class Terminal:
         rich = colors and curses.COLORS >= 256
         #: the Linux console cannot combine colour with underline; an empty field would be invisible
         self.plain_fields = bool(colors and max(0, curses.tigetnum("ncv")) & 2)
-        scheme = THEMES.get(self.theme, THEMES["white"])
+        look = self.theme if colors else "white"
+        scheme = THEMES[look]
         pairs: dict[tuple[int, int], int] = {}
 
         def pair(color: int, background: int) -> int:
@@ -81,14 +105,17 @@ class Terminal:
                 pairs[color, background] = len(pairs) + 1
                 curses.init_pair(len(pairs), color, background)
             return curses.color_pair(pairs[color, background])
-        for style, (full, basic, attribute, *own) in scheme.items():
-            if rich:
-                self.styles[style] = pair(full, own[0] if own else BLACK) | attribute
-                self.raised[style] = pair(full, own[0] if own else scheme["panel"][3]) | attribute
-            else:
-                if own and style != "panel":
-                    attribute = (attribute | V) & ~U
-                self.styles[style] = self.raised[style] = (pair(basic, curses.COLOR_BLACK) if colors else 0) | attribute
+        raised = RAISED.get(look, scheme)
+        for styles, looks, background in ((self.styles, scheme, BLACK), (self.raised, raised, scheme["panel"][3])):
+            for style, (full, basic, attribute, *own) in looks.items():
+                if rich:
+                    styles[style] = pair(full, own[0] if own else background) | attribute
+                elif colors and len(own) > 1:
+                    styles[style] = pair(basic, own[1]) | attribute
+                else:
+                    if own and style != "panel":
+                        attribute = (attribute | V) & ~U
+                    styles[style] = (pair(basic, curses.COLOR_BLACK) if colors else 0) | attribute
         # a QR code has to be dark on light, whatever the colours of the screen are
         light = (pair(BLACK, 231) if rich else pair(curses.COLOR_BLACK, curses.COLOR_WHITE)) if curses.has_colors() else V
         self.styles["qr"] = self.raised["qr"] = light
