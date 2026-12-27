@@ -161,6 +161,11 @@ class FieldInfo:
     def always_invisible(self) -> bool:
         return always(self.invisible)
 
+    @property
+    def secret(self) -> bool:
+        """A password: never show what it is."""
+        return self.widget == "password" or (self.node is not None and self.node.flag("password"))
+
 
 def field_info(node: Node, meta: dict) -> FieldInfo:
     def modifier(name: str) -> str:
@@ -543,6 +548,8 @@ class _FormBuilder:
     def field(self, node: Node, hidden: list[str]) -> list[Item]:
         info = self.fields.get(node.get("name"))
         widget = node.get("widget") or ""
+        if info is not None and info.name == "qrcode" and "secret" in self.fields:  # setting up two-factor authentication
+            return [FieldItem(hidden, node, info, [(tr("QR-code"), [])])]
         if info is None or widget in SKIP_WIDGETS or widget.startswith("statusbar") or \
                 (info.type == "json" and info.name not in ("analytic_distribution", "tax_totals")):
             return []

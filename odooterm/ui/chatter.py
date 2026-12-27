@@ -7,6 +7,7 @@ import re
 from typing import Any
 
 from ..i18n import Text, tr
+from ..richtext import Document
 from ..values import clean, clip, display, html_to_text, pad, text_to_html, width, wrap
 from .attach import Attachments, ask_file, open_attachment, upload
 from .dialogs import Lookup, Prompt, TextEditor
@@ -14,7 +15,6 @@ from .list import lookup, select_records
 from .screen import Screen
 
 #: what is lost when a message that was written in the browser is edited as plain text
-MARKUP = re.compile(r"<(b|strong|i|em|u|s|ul|ol|li|table|img|h[1-6]|font|code|pre|blockquote)\b", re.IGNORECASE)
 MENTION = re.compile(r"<a\b[^>]*>\s*@([^<]+)</a>")
 
 
@@ -326,23 +326,20 @@ class ChatterScreen(Screen):
         self.write(note, text, (message["model"], message["res_id"]))
 
     def edit_message(self, message: dict) -> None:
-        if MARKUP.search(message["body"]) and not self.app.confirm(
-                tr("Dit bericht heeft opmaak, zoals vet of een lijst. Die gaat verloren als u het hier wijzigt. Toch wijzigen?")):
-            return
         kept, self.mentioned = self.mentioned, {}
         for link, name in ((found.group(0), found.group(1)) for found in MENTION.finditer(message["body"])):
             if partner := re.search(r'data-oe-id="(\d+)"', link):
                 self.mentioned[int(partner.group(1))] = html.unescape(name).strip()
         files = Attachments(self.app, message["files"])
         try:
-            old = html_to_text(message["body"])
-            text = self.app.dialog(TextEditor(tr("Bericht wijzigen"), old, mention=self._mention, files=files))
-            if text is None or text.strip() == old and files.stored == message["files"] and not files.files:
+            old = re.sub(r"""<span class=["']o-mail-Message-edited["'][^>]*?(/>|></span>)""", "", message["body"])  # Odoo adds this again
+            body = self.app.dialog(TextEditor(tr("Bericht wijzigen"), Document(old), mention=self._mention, files=files))
+            if body is None or body == old and files.stored == message["files"] and not files.files:
                 return
-            if not text.strip() and not files:
+            if not body and not files:
                 self.delete_message(message)
                 return
-            data = self._data(text, "")
+            data = self._data(body, "")
             for number in files.removed:
                 self.session.call("ir.attachment", "unlink", [number])
             self._update(message, {"body": data["body"], "attachment_ids": files.send(), "partner_ids": data.get("partner_ids", [])})
@@ -394,14 +391,19 @@ class ChatterScreen(Screen):
         return [(row["id"], f"{clean(row['name'])}  <{clean(row['email'])}>" if "email" in row else clean(row["name"]))
                 for row in [*colleagues, *others] if row["name"]]
 
-    def _data(self, text: str, subtype: str) -> dict:
+    def _data(self, body: str, subtype: str) -> dict:
         """What to post; only the people whose name is still in the text are mentioned."""
-        body, partners = text_to_html(text), []
-        links = {}
+        partners, links = [], {}
+        for found in MENTION.finditer(body):  # is a link already
+            links[f"\0{len(links)}-\0"] = found[0]
+            if partner := re.search(r'data-oe-id="(\d+)"', found[0]):
+                partners.append(int(partner[1]))
+        for mark, link in links.items():
+            body = body.replace(link, mark)
         for partner, name in sorted(self.mentioned.items(), key=lambda pair: -len(pair[1])):
             shown = html.escape(f"@{name}")
             if shown in body:
-                partners.append(partner)
+                partners += [partner] if partner not in partners else []
                 links[f"\0{partner}\0"] = (f'<a href="{self.session.url}/web#model=res.partner&amp;id={partner}" class="o_mail_redirect" '
                                           f'data-oe-id="{partner}" data-oe-model="res.partner" target="_blank">{shown}</a>')
                 body = body.replace(shown, f"\0{partner}\0")
@@ -417,7 +419,7 @@ class ChatterScreen(Screen):
         if text is None or not text.strip() and not self.files:
             return
         self.unsent = text
-        data = self._data(text, "mail.mt_note" if note else "mail.mt_comment")
+        data = self._data(text_to_html(text), "mail.mt_note" if note else "mail.mt_comment")
         if not note:
             names = [clean(f["partner_id"][1]) for f in self.session.call(
                 "mail.followers", "search_read", [["res_model", "=", model], ["res_id", "=", record_id]],
@@ -449,7 +451,7 @@ class ChatterScreen(Screen):
         if text is None or not text.strip() and not self.files:
             return False
         self.unsent = text
-        self.post({**self._data(text, "mail.mt_comment"), **({"parent_id": parent["id"]} if parent else {})}, "discuss.channel", channel)
+        self.post({**self._data(text_to_html(text), "mail.mt_comment"), **({"parent_id": parent["id"]} if parent else {})}, "discuss.channel", channel)
         return True
 
     def schedule(self) -> None:

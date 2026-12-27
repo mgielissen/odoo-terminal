@@ -1007,6 +1007,38 @@ def test_calendar_list_keeps_cursor_when_refreshed(driver):
     assert index and driver.send("F5") and screen.index == index
 
 
+def test_turn_on_two_factor_authentication(session, tmp_path):
+    import base64, hashlib, hmac, struct, time
+    from harness import Driver
+    from odooterm.rpc import Session
+    login = f"factor{time.time_ns()}@example.com"
+    user = session.call("res.users", "create", [{"name": "Zz factor", "login": login, "password": "secret-word-1"}])[0]
+    try:
+        own = Session(session.url, session.db)
+        own.login(login, "secret-word-1")
+        driver = Driver(own, tmp_path)
+        driver.auto_escape = True
+        driver.do(lambda: driver.app.run_system("prefs"))
+        screen, button = driver.app.screen, None
+        while button is None:
+            driver.send("PGDN")
+            button = next((cell.item for cell in screen.cells if cell.kind == "button" and
+                           cell.item.node.get("name") == "action_totp_enable_wizard"), None)
+        screen.focus = button
+        driver.send("ENTER")
+        assert "secret-word-1" not in driver.send("=secret-word-1")  # also not while typing
+        driver.send("ENTER", "F2")
+        key = driver.app.screen.record.data["secret"]
+        assert "▄▄▄▄▄▄▄" in driver.shown[-1] and key[:14] in driver.shown[-1]
+        moment = struct.pack(">Q", int(time.time()) // 30)
+        digest = hmac.new(base64.b32decode(key.replace(" ", "")), moment, hashlib.sha1).digest()
+        number = struct.unpack_from(">I", digest, digest[-1] & 15)[0] & 0x7FFFFFFF
+        driver.send(f"={number % 10 ** 6:06d}", "ENTER", "F2")
+        assert session.call("res.users", "read", [user], ["totp_enabled"])[0]["totp_enabled"]
+    finally:
+        session.call("res.users", "unlink", [user])
+
+
 def test_login_again_with_second_factor(driver, session, monkeypatch):
     from odooterm.rpc import SessionExpired, TotpRequired
     codes = []
@@ -1029,6 +1061,94 @@ def test_unsent_message_is_kept(driver, partners):
     driver.send("F7", "=half a letter", "F2", "ESC")  # goes back at the question whether to send it
     assert "half a letter" in driver.send("F6", "F2")  # the same text, now as a note
     assert driver.app.screen.unsent == ""
+
+
+def test_formatting_of_a_note_stays(driver, session, partners):
+    source = '<p>one <b>bold</b><br>two</p><table><tbody><tr><td>cell</td></tr></tbody></table><hr><ul><li>a</li></ul>'
+    session.call("res.partner", "write", [partners[0]], {"comment": source})
+    driver.do(lambda: driver.app.actions.run({"type": "ir.actions.act_window", "res_model": "res.partner", "res_id": partners[0],
+                                              "views": [[False, "form"]]}))
+    screen = driver.app.screen
+    screen.pages = {id(item): next((i for i, page in enumerate(item.pages) if page.name == "internal_notes"), 0)
+                    for item in screen.form.items if hasattr(item, "pages")}
+    driver.send("IDLE")
+    focus(driver, "comment")
+    driver.auto_escape = True
+    driver.send("ENTER", "END", "=er", "DOWN", "DOWN", "DOWN", "=x", "DOWN", "END", "ENTER", "=b", "ENTER", "ENTER", "=**end**", "F2", "F2")
+    assert not screen.record.dirty
+    text = session.call("res.partner", "read", [partners[0]], ["comment"])[0]["comment"]
+    assert "one <b>bolder</b><br>two</p>" in text.replace("<br/>", "<br>") and "<td>cell</td>" in text
+    assert text.replace("<hr/>", "<hr>").endswith("<hr><ul><li>a</li><li>b</li></ul><p><strong>end</strong></p>")
+
+
+def test_find_records(driver, session, partners):
+    name = session.call("res.partner", "read", [partners[0]], ["name"])[0]["name"]
+    driver.auto_escape = True
+    driver.send("^G", f"={name}", *["IDLE"] * 25)
+    assert driver.shown[-1].count(name) > 1  # in the search line and as a result
+    driver.auto_escape = False
+    driver.send("^G", f"={name}", *["IDLE"] * 25, "ENTER")
+    assert driver.app.screen.model == "res.partner" and driver.app.screen.record.id == partners[0]
+    order = session.call("sale.order", "create", [{"partner_id": partners[0]}])[0]
+    number = session.call("sale.order", "read", [order], ["name"])[0]["name"]
+    driver.send("^G", f"={number}", "ENTER", "ENTER")  # faster than the search
+    assert driver.app.screen.model == "sale.order" and driver.app.screen.record.id == order
+    driver.send("^G", "=verkoop offertes", "ENTER")  # menus go first
+    assert type(driver.app.screen).__name__ in ("ListScreen", "KanbanScreen") and len(driver.app.stack) == 2
+    driver.auto_escape = True
+    driver.send("^G", "=zzqqxx", "ENTER", "ENTER")
+    assert "Niets gevonden" in driver.shown[-1]
+    session.call("sale.order", "unlink", [order])
+
+
+def test_two_screens(driver, session, partners):
+    open_action(driver, "contacts.action_contacts")
+    driver.send("F6", "=Zz half typed", "TAB")
+    form = driver.app.screen
+    assert "2/2" in driver.send("^Z") and driver.app.screen is not form
+    open_action(driver, "crm.crm_lost_reason_action")
+    other = driver.app.screen
+    assert "1/2" in driver.send("^Z") and driver.app.screen is form and form.record.data["name"] == "Zz half typed"
+    driver.send("^Z")
+    assert driver.app.screen is other
+    driver.send("F12", "ESC")  # to the main menu, and that closes it
+    assert len(driver.app.desks) == 1 and driver.app.screen is form
+
+
+def test_three_screens_and_logging_out(driver):
+    open_action(driver, "contacts.action_contacts")
+    driver.send("^Z")
+    driver.do(lambda: driver.app.run_system("desk"))
+    assert len(driver.app.desks) == 3 and driver.app.desk == 2
+    driver.send("^Z", "ENTER")  # the one before is ready to choose
+    assert driver.app.desk == 1
+    driver.send("^Z", "HOME", "ENTER", "F6", "=Zz unsaved", "TAB", "^Z", "END", "ENTER")
+    assert driver.app.desk == 2
+    driver.send("^Q", "ENTER", "ESC")  # there is something that is not saved yet
+    assert driver.app.session and driver.app.desk == 0 and driver.app.screen.record.data["name"] == "Zz unsaved"
+
+
+def test_screens_wait_for_each_other(driver, session, partners):
+    """A window that gives an answer to the screen below it cannot be left behind for another one of those."""
+    from odooterm.ui.form import edit_record
+    app, seen = driver.app, []
+
+    def nested(partner, keys, then=None):
+        driver.term.keys.extend(keys)
+        edit_record(app, "res.partner", partner, {}, "Zz")
+        seen.append(app.desk)
+    opened = []
+    original = app.new_desk
+
+    def new_desk():
+        original()
+        opened.append(app.desk)
+    app.new_desk = new_desk
+    driver.do(lambda: nested(partners[0], ["^Z", "^Z", "^Z", "^Z", "F12"]))
+    assert opened == [1] and seen == [0] and not app.waiting
+    driver.do(lambda: (app.show_desk(1), app.waiting.append((app.stack[0], app.desks[0])), app.waiting.append((app.stack[0], app.desks[1]))))
+    assert not app.show_desk(0) and "Sluit eerst" in app.status and app.desk == 1
+    app.waiting.clear()
 
 
 def test_attach_answer_edit_and_delete(driver, session, partners, tmp_path):

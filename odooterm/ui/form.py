@@ -615,7 +615,7 @@ class FormScreen(FieldEditor, GridMixin, Screen):
 
     def start_edit(self, record: Record, info: FieldInfo, first: str = "") -> None:
         self.edit_at = (record, info)
-        self.editing = LineEdit(first or self.initial_text(record, info),
+        self.editing = LineEdit(first or self.initial_text(record, info), secret=info.secret,
                                 select=not first and info.type in (*NUMERIC, "date", "datetime"))
 
     def stop_edit(self) -> None:

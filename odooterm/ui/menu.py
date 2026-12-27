@@ -181,10 +181,7 @@ class PullDown:
         found = [menu for menu, label in self.app.menu_items() if matches(text, label)]
         if len(found) == 1:
             return found[0]
-        if found:
-            self.app.goto(text)
-        else:
-            self.app.say(tr("Geen menu gevonden met '{text}'.", text=text), "error")
+        self.app.goto(text)  # several menus, or a customer, an order and so on
         return None
 
 
@@ -194,7 +191,7 @@ class MenuScreen(Screen):
     title = Text("Hoofdmenu")
     help = (Text("←→ kiest een menu op de balk, ↓ of Enter klapt het uit, → opent een submenu (►) en Esc "
                  "gaat een stap terug. Of typ het nummer en druk op Enter; 6.1.2 kiest in één keer menu "
-                 "6, submenu 1, regel 2. Typ een woord om in alle menu's te zoeken. F3 opent dit menu "
+                 "6, submenu 1, regel 2. Typ een woord om menu's, klanten, orders en meer te zoeken. F3 opent dit menu "
                  "ook boven elk ander scherm."))
 
     def __init__(self, app) -> None:
@@ -206,7 +203,8 @@ class MenuScreen(Screen):
         return tr("Kies een menu:")
 
     def keys(self):
-        return [("←→", tr("Menu")), ("↓", tr("Uitklappen")), ("Enter", tr("Kiezen")), ("Esc", tr("Terug")), ("^G", tr("Menu zoeken")),
+        return [("←→", tr("Menu")), ("↓", tr("Uitklappen")), ("Enter", tr("Kiezen")), ("Esc", tr("Terug")), ("^G", tr("Zoeken")),
+                ("^Z", tr("Ander scherm")),
                 *([("F10", tr("Openstaand werk"))] if summary(self.app.work) else []),
                 *([("^Y", tr("Laatst geopend"))] if self.app.recent else []),
                 ("F9", tr("Systeem")), ("^Q", tr("Afmelden"))]
@@ -241,7 +239,8 @@ class MenuScreen(Screen):
         elif key == "F3":
             self.pull.fold()
         elif key in ("ESC", "F12"):
-            self.pull.back()
+            if not self.pull.back() and len(self.app.desks) > 1:
+                self.app.close_desk()
         else:
             menu = self.pull.handle(key)
             if menu:

@@ -5,16 +5,16 @@ from __future__ import annotations
 import base64
 import binascii
 import datetime as dt
-import re
 import urllib.parse
 from typing import Any
 
 from ..arch import FieldInfo
 from ..i18n import tr
 from ..record import Lines, Record
+from ..richtext import Document
 from ..rpc import OdooError
-from ..values import NUMERIC, X2MANY, InputError, clean, display, edit_text, html_to_text, label_of, parse, text_to_html
-from .dialogs import Calendar, Choice, TextEditor, existing_file
+from ..values import NUMERIC, X2MANY, InputError, clean, display, edit_text, label_of, parse, text_to_html
+from .dialogs import Calendar, Choice, QrCode, TextEditor, existing_file
 from .list import lookup, select_records
 
 LINE_TYPES = {"char", "integer", "float", "monetary", "date", "datetime", "many2one", "selection"}
@@ -53,6 +53,8 @@ class FieldEditor:
         if info.name == "analytic_distribution" and isinstance(value, dict):
             return self._analytic_text(value)
         widget = (node.get("widget") if node is not None else "") or info.widget
+        if info.name == "qrcode":
+            return tr("<Enter=Tonen>")
         if widget in ("password",) or (node is not None and node.flag("password")):
             return "********" if value else ""
         options = info.options.get("currency_field") or info.meta.get("currency_field") or "currency_id"
@@ -195,15 +197,12 @@ class FieldEditor:
         """Open the matching dialog (Enter/F4). ``False`` if the field is simply edited by typing."""
         kind, title = info.type, self.label_of_field(record, info)
         value = record.data.get(info.name, False)
-        if kind in ("text", "html"):
-            text = html_to_text(value) if kind == "html" else (value or "")
-            if kind == "html" and not readonly and _rich(value) and not self.app.confirm(
-                    tr("Deze tekst bevat opmaak. Als u hem hier bewerkt, blijft alleen de gewone tekst "
-                       "over. Doorgaan?")):
-                readonly = True
-            new = self.app.dialog(TextEditor(title, text, readonly=readonly))
-            if new is not None and new != text and not readonly:
-                record.set(info.name, (text_to_html(new) if kind == "html" else new) or False)
+        if info.name == "qrcode":
+            self.show_qr(record)
+        elif kind in ("text", "html"):
+            new = self.app.dialog(TextEditor(title, Document(value) if kind == "html" else (value or ""), readonly=readonly))
+            if new is not None and new != (value or "") and not readonly:
+                record.set(info.name, new or False)
         elif kind == "binary":
             self._binary(record, info, readonly)
         elif readonly:
@@ -270,6 +269,11 @@ class FieldEditor:
         if row is not None:
             record.set(info.name, {"id": {"id": row["id"], "model": model}, "display_name": row["display_name"]}
                        if row else False)
+
+    def show_qr(self, record: Record) -> None:
+        """The code with which an authenticator app takes over the key."""
+        address = self.session.call(record.model, "read", [record.id], ["url"])[0]["url"] or ""
+        self.app.dialog(QrCode(address, clean(record.data.get("secret") or "")))
 
     def _binary(self, record: Record, info: FieldInfo, readonly: bool) -> None:
         value = record.data.get(info.name)
@@ -392,9 +396,3 @@ def _property_text(item: dict, locale) -> str:
         names = {tag[0]: tag[1] for tag in item.get("tags") or []}
         return ", ".join(clean(names.get(v, v)) for v in value or [])
     return display(value, {"type": kind}, locale)
-
-
-def _rich(value: Any) -> bool:
-    """Does the html contain more than paragraphs and line breaks?"""
-    tags = {t.lower() for t in re.findall(r"<([a-zA-Z][a-zA-Z0-9]*)", str(value or ""))}
-    return bool(tags - {"p", "br", "div", "span"})

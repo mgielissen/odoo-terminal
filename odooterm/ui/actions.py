@@ -181,6 +181,8 @@ class Actions:
         if action.get("target") == "main":
             self.app.home()
         self.app.push(screen)
+        if action["res_model"] == "auth_totp.wizard":
+            screen.show_qr(screen.record)
 
     def other_views(self, screen, current: str) -> list[tuple[str, str]]:
         """The views to choose from with F11; everything can be shown as a list."""

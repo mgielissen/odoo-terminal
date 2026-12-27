@@ -34,7 +34,7 @@ be installed on the server.
 - **Reports**: a print preview as text, from where the PDF can be saved or printed
 - **Export** to Excel or CSV with the fields you choose, also of linked records, and **import** of Excel and CSV files after a trial
 - **Barcode scanning** to open records and to count products on orders and receipts
-- **Several companies** and **two-factor authentication**
+- **Several companies** and **two-factor authentication**, with the QR code to set it up on the screen
 - **English, Dutch, German and French**
 - Runs locally, over SSH, in `tmux` and on the Linux console, from 40x12 characters (80x24 or larger is comfortable)
 
@@ -81,8 +81,9 @@ odoo-term --url https://erp.example.com --user jane
 - **Database:** leave it empty if you do not know the name. The server chooses it, as it does in the browser. Only a
   server with several databases asks for a name.
 - **Version:** Odoo 18, 19 and 20 work. The program finds out the version by itself and refuses any other version.
-- **Account:** log in with a user name and password. Two-factor authentication with an app works. Logging in with
-  only Google, Microsoft or a passkey does not: set a password in Odoo first. Portal accounts have no access.
+- **Account:** log in with a user name and password. Two-factor authentication with an app works.
+  To turn it on, go to System > My preferences, choose the security tab and scan the QR code on the screen. Logging in
+  with only Google, Microsoft or a passkey does not work: set a password in Odoo first. Portal accounts have no access.
 - **Private certificate:** `SSL_CERT_FILE=/path/to/ca.pem odoo-term ...`
 
 What you save, confirm or post is real, just like in the browser. Try it on a test copy first.
@@ -116,7 +117,8 @@ ssh -t -R 6310:localhost:631 server CUPS_SERVER=localhost:6310 odoo-term
 | `F10` | Messages, notes, activities and attachments |
 | `F11` | Other view: list, kanban, calendar, pivot, graph, activities |
 | `F12` or `Esc` | One step back |
-| `Ctrl+G` | Straight to a menu: type a few words |
+| `Ctrl+G` | Search everything: menus, customers, orders, invoices, products |
+| `Ctrl+Z` | Go to another screen, for example to look something up halfway through an order |
 | `Ctrl+D` | Open work: your activities, messages and conversations |
 | `Ctrl+Y` | The records you opened last |
 | `Ctrl+X` | Scan a barcode |
@@ -136,7 +138,19 @@ as Ptyxis does with `Alt+digit`.
 ### Menus
 
 `←` `→` choose a menu on the bar, `↓` or Enter unfolds it and `→` opens a submenu (`►`). Numbers are faster: `6.1.1`
-and Enter chooses menu 6, submenu 1, line 1. Or type a word to search all menus.
+and Enter chooses menu 6, submenu 1, line 1. Or type a word to search.
+
+### Searching everything
+
+`Ctrl+G` works on any screen. Type part of a menu, name, number, e-mail address or phone number. Menus appear at once, and after a
+short pause the contacts, orders, invoices, products, deliveries, leads, tasks and so on that match, as far as your Odoo
+has them and you may see them. Orders and invoices are found by the name of the customer too. Enter opens what you choose.
+
+### Several screens
+
+`Ctrl+Z` opens a second screen next to the first one, and from then on it switches between the two. Everything stays as you
+left it, also an order that is not saved yet. `2/2` at the top right shows which one you see. For more than two choose *Open
+another screen* with `F9` on the main menu; `Ctrl+Z` then lets you choose. `Esc` on the main menu closes a screen.
 
 ### Lists
 
@@ -184,6 +198,10 @@ example for a display in the warehouse. The second line shows when the data were
 the old data stay with their time. Calendars, tables and charts can do this too.
 
 ### Forms
+
+**Formatted texts**, such as descriptions, notes and mail templates, keep their formatting when you change them: colours,
+links, tables and images stay as they are. An image shows as `▣`. A line that starts with `- `, `1. ` or `[ ] ` becomes
+a list or a checklist, Enter goes on with it, `Tab` makes an item one level deeper and `F8` ticks it. `**text**` becomes bold.
 
 `F9` also has commands for the field under the cursor. **Translate** shows a text in every installed language to change it
 there. **Default value** fills in the current value on new records, for you or, if you may, for all users.
@@ -318,7 +336,7 @@ user = jane
 
 - Spreadsheet dashboards, web pages and previews, and setting up chat notifications and audio/video. These are
   left out; a button that still leads to one says so on the status line.
-- Viewing images, and formatting in texts: a formatted text that you change here becomes plain text.
+- Viewing images, and formatting beyond bold and lists. What is there stays when you change a text here.
 - Changing the definition of "Properties".
 
 ## Problems
@@ -348,6 +366,8 @@ Set `ODOO_TEST_URL` and `ODOO_TEST_DB` to run the tests on another server, such 
 | `odooterm/rpc.py` | Connection, login and differences between Odoo versions |
 | `odooterm/arch.py` | From Odoo view definitions to fields, columns and buttons |
 | `odooterm/preview.py` | Fitting a printed page to the screen |
+| `odooterm/qr.py` | QR codes in text |
+| `odooterm/richtext.py` | Editing formatted text without losing the formatting |
 | `odooterm/record.py` | Editing records and lines, the way the web client does |
 | `odooterm/expr.py` | Safe evaluation of the expressions in views and domains |
 | `odooterm/ui/` | The screens |

@@ -4,12 +4,16 @@ from __future__ import annotations
 
 import calendar
 import datetime as dt
+import re
+from itertools import groupby
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
 from urllib.parse import unquote
 
+from .. import qr
 from ..i18n import month as month_name, Text, tr
 from ..preview import fit
+from ..richtext import Document, Rich
 from ..values import SERVER_DATE, InputError, clean, clip, pad, server_date, width, wrap
 from .terminal import LineEdit, Terminal
 
@@ -50,6 +54,42 @@ class Dialog:
         if self.hint:
             term.put(y + height - 1, x + 2, f" {clip(self.hint, size - 6)} ", "key")
         return y + 1, x + 2, height - 2, size - 4
+
+
+class QrCode(Dialog):
+    """The QR code for an authenticator app, on the whole screen because a phone needs it large and undisturbed."""
+
+    def __init__(self, address: str, secret: str) -> None:
+        super().__init__()
+        self.secret = secret
+        #: the last parts are what every app assumes already; without the issuer it fits in an even smaller window
+        short = address.replace("&algorithm=SHA1", "").replace("&digits=6", "").replace("&period=30", "")
+        self.addresses = [short, re.sub(r"&issuer=[^&]*", "", short)]
+
+    def draw(self, term: Terminal) -> None:
+        rows, columns = term.size
+        term.begin()
+        code: list[str] = []
+        for address in self.addresses:
+            try:
+                code = code or qr.lines(address, rows, columns)
+            except ValueError:
+                pass  # too long, try the shorter one
+        for y, line in enumerate(code):
+            term.put(y, 0, line, "qr")
+        left = len(code[0]) + 2 if code else 1
+        key = tr("Sleutel:") + "\n" + self.secret
+        if code:
+            text = tr("Scan deze code met de app op uw telefoon.\n\nDruk daarna op Enter en typ de code die de app laat zien.")
+        else:
+            text = tr("Het venster is te klein voor de QR-code. Maak het groter, of typ deze sleutel over in de app.")
+        if columns - left >= 20:
+            for y, line in enumerate(wrap(f"{text}\n\n{key}\n\n" + tr("Enter=Verder"), columns - left - 1)):
+                term.put(y + 1, left, line, "text")
+
+    def handle(self, key: str) -> None:
+        if key in ("ENTER", "ESC", "F12", "F2"):
+            self.finish()
 
 
 class Message(Dialog):
@@ -381,18 +421,22 @@ class Calendar(Dialog):
 
 
 class TextEditor(Dialog):
-    """Edit or read multi-line text."""
+    """Edit or read multi-line text. With a ``Document`` the formatting stays; the result is html then."""
 
-    def __init__(self, title: str, text: str = "", *, readonly: bool = False, mention: Callable[[], str] | None = None,
+    def __init__(self, title: str, text: str | Document = "", *, readonly: bool = False, mention: Callable[[], str] | None = None,
                  files: "Attachments | None" = None) -> None:
         super().__init__()
         self.title, self.readonly, self.files = title, readonly, files
         self.mention = mention  #: asks for the name to put after an @
-        self.lines = text.split("\n")
+        self.document = text if isinstance(text, Document) else None
+        self.lines: list[str] = list(text.lines) if isinstance(text, Document) else text.split("\n")
         self.row = self.column = self.top = 0
         if mention:  # a message: go on where it ends
             self.row, self.column = len(self.lines) - 1, len(self.lines[-1])
         self.hint = tr("↑↓ PgUp/PgDn=Bladeren  Esc=Terug") if readonly else tr("F2=Klaar  Esc=Annuleren  ^K=Regel weg")
+        if self.document and not readonly:
+            self.hint = tr("F2=Klaar  Esc=Annuleren  ^K=Regel weg") + "  " + (
+                tr("F8=Afvinken") if any("[" in line.prefix for line in self.document.lines) else tr("**tekst**=Vet"))
         if mention:
             self.hint = tr("F2=Klaar  @=Collega noemen  F6=Bijlage  Esc=Annuleren")
 
@@ -424,8 +468,13 @@ class TextEditor(Dialog):
             self.top = max(0, min(self.top, len(layout) - height))
         else:
             self.top = max(0, min(max(at - height + 1, self.top), at))
-        for index, (_, _, text) in enumerate(layout[self.top:self.top + height]):
-            term.put(y + index, x, text, "value", size)
+        for index, (number, start, text) in enumerate(layout[self.top:self.top + height]):
+            line, column = self.lines[number], x
+            if not isinstance(line, Rich):
+                term.put(y + index, x, text, "value", size)
+                continue
+            for style, chars in groupby(range(start, start + len(text)), lambda place: _style(line, place)):
+                column = term.put(y + index, column, "".join(line[place] for place in chars), style, x + size - column)
         if self.readonly:
             if self.top + height < len(layout):
                 term.put(y + height - 1, x + size - 6, tr("meer ↓"), "dim")
@@ -450,7 +499,7 @@ class TextEditor(Dialog):
             elif key == "ENTER":
                 self.finish(None)
         elif key == "F2":
-            self.finish("\n".join(self.lines))
+            self.finish(self.document.html(self.lines) if self.document else "\n".join(self.lines))
         elif key == "F6" and self.files is not None:
             self.files.change()
         elif key in ("UP", "DOWN", "PGUP", "PGDN"):
@@ -460,6 +509,8 @@ class TextEditor(Dialog):
 
     def _edit(self, key: str) -> None:
         line, column = self.lines[self.row], self.column
+        if self.document and self._edit_rich(key, line, column):
+            return
         if key == "ENTER":
             self.lines[self.row:self.row + 1] = [line[:column], line[column:]]
             self.row, self.column = self.row + 1, 0
@@ -491,14 +542,64 @@ class TextEditor(Dialog):
             self.column = len(line)
         elif key == "^K":
             del self.lines[self.row]
-            self.lines = self.lines or [""]
+            self.lines = self.lines or [Rich() if self.document else ""]
             self.row, self.column = min(self.row, len(self.lines) - 1), 0
         elif key == "TAB":
-            self.lines[self.row], self.column = line[:column] + "    " + line[column:], column + 4
+            self._type("    ")
         elif len(key) == 1:
             if key == "@" and self.mention and starts_word(line, column):
                 key += self.mention()
-            self.lines[self.row], self.column = line[:column] + key + line[column:], column + len(key)
+            self._type(key)
+
+    def _type(self, text: str) -> None:
+        line, column = self.lines[self.row], self.column
+        self.lines[self.row] = line.insert(column, text) if isinstance(line, Rich) else line[:column] + text + line[column:]
+        self.column = column + len(text)
+
+    def _edit_rich(self, key: str, line: Rich, column: int) -> bool:
+        """What is different in a text with lists and with parts that cannot be changed. ``False``: nothing."""
+        sign = len(line.prefix)
+        other = self.lines[self.row - 1] if key == "BACK" and not column and self.row else \
+            self.lines[self.row + 1] if key == "DEL" and column == len(line) and self.row + 1 < len(self.lines) else None
+        if key == "ENTER":
+            if line.locked:
+                new = [line, Rich()] if column else [Rich(), line]
+            else:
+                new = line.split(column)
+            self.lines[self.row:self.row + 1] = new
+            if len(new) > 1:
+                self.row += 1
+                line = new[1]
+                self.column = 0 if line.locked or column < sign else len(line.prefix)
+            else:
+                self.column = 0
+        elif line.locked and key in ("BACK", "DEL", "TAB") or line.locked and len(key) == 1 or other is not None and other.locked:
+            self.hint = tr("Dit deel kan hier niet worden gewijzigd.  ^K=Regel weg")
+        elif key == "F8" and "[" in line.prefix:
+            place = line.index("[") + 1
+            mark = " " if line[place] in "xX" else "x"
+            self.lines[self.row] = line[:place] + mark + line[line.index("]"):]
+        elif key == "BACK" and sign and column == sign:  # the dash goes in one stroke
+            self.lines[self.row], self.column = line[column:], 0
+        elif key == "DEL" and other is not None and other.prefix:
+            self.lines[self.row:self.row + 2] = [line + other[len(other.prefix):]]
+        elif key == "TAB" and sign and column <= sign:  # one level deeper
+            self.lines[self.row], self.column = Rich("  ", (), line.leaf) + line, column + 2
+        else:
+            return False
+        return True
+
+
+def _style(line: Rich, place: int) -> str:
+    """How a character of a formatted text looks."""
+    if line.locked or place < len(line.prefix):
+        return "key"
+    if line.leaf is not None and line.leaf.node.tag in ("h1", "h2", "h3", "h4", "h5", "h6"):
+        return "head"
+    around = line.marks[place]
+    if any(node.tag == "a" for node in around):
+        return "field"
+    return "bright" if any(node.tag in ("b", "strong") or "font-weight: b" in node.start for node in around) else "value"
 
 
 class Preview(Dialog):

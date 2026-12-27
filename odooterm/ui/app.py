@@ -19,20 +19,23 @@ from . import clipboard, work
 from .actions import Actions
 from .chatter import ChatterScreen
 from .dialogs import Choice, Dialog, Message, Prompt
+from .finder import Finder, search_domain
 from .scanner import scan
 from .screen import Screen
 from .terminal import THEMES, Terminal
 
 #: how old (in seconds) the counters for activities and messages may become
 WORK_AGE = 30
+DESKS = 9  #: that can be open next to each other
 
 HELP = """TOETSEN OP ELK SCHERM
 F1         Deze hulp
 F3         Menu uitklappen boven dit scherm; nog eens F3: hoofdmenu
 F12, Esc   Eén stap terug
 F5         Gegevens verversen
-^G         Snel naar een menu: typ een deel van de naam
+^G         Zoeken: menu's, klanten, orders, facturen, producten en meer
 ^D         Openstaand werk: activiteiten, berichten en gesprekken
+^Z         Naar een ander scherm; de eerste keer opent er een nieuw naast dit
 ^Y         Laatst geopende records
 ^X         Barcode scannen: opent wat erbij hoort, of telt producten op een order
 ^K         Kopiëren naar het klembord: een waarde, een regel, een tabel of een link
@@ -51,7 +54,9 @@ class App:
         self.session: Session | None = session
         self.locale = Locale()
         self.term: Terminal = None
-        self.stack: list[Screen] = []
+        self.desks: list[list[Screen]] = [[]]  #: work next to each other (Ctrl+Z): for each a pile of screens
+        self.desk = self.last_desk = 0  #: the one in front, and the one before that
+        self.waiting: list[tuple[Screen, list[Screen]]] = []  #: screens that others wait for, and the desk they are on
         self.dialogs: list[Dialog] = []
         self.actions = Actions(self)
         self.menus: dict = {}
@@ -92,7 +97,7 @@ class App:
         self.export_format = "xlsx"
         self.unknown_models: set[str] = set()  #: models that are not there, or not for this user
         self.reload_menus()
-        self.stack = [MenuScreen(self)]
+        self.stack, self.waiting = [MenuScreen(self)], []
         if self.start_action:
             action, self.start_action = self.start_action, None
             self.guard(lambda: self.actions.run(int(action) if action.isdigit() else action))
@@ -131,6 +136,15 @@ class App:
         self.menus = menus
 
     @property
+    def stack(self) -> list[Screen]:
+        """The screens on top of each other on the desk in front."""
+        return self.desks[self.desk]
+
+    @stack.setter
+    def stack(self, screens: list[Screen]) -> None:
+        self.desks, self.desk, self.last_desk = [screens], 0, 0
+
+    @property
     def screen(self) -> Screen | None:
         return self.stack[-1] if self.stack else None
 
@@ -159,20 +173,70 @@ class App:
 
     def logout(self) -> None:
         """Log out and go back to the login screen."""
-        if self.confirm(tr("Afmelden?"), default=1) and self.home():
+        if self.confirm(tr("Afmelden?"), default=1) and self.close_desks() and self.home():
             self.session.logout()
             self.session = None
             self.stack = []
 
     def quit(self) -> None:
-        if self.home():
+        if self.close_desks() and self.home():
             if self.session:
                 self.session.logout()
             self.running = False
 
+    def switch_desk(self) -> None:
+        """Go to the other desk; the first time a new one with the main menu. With more than two there is a choice."""
+        if len(self.desks) == 1:
+            self.new_desk()
+            return
+        number = 1 - self.desk
+        if len(self.desks) > 2:
+            names = [(index, clean(desk[-1].title)) for index, desk in enumerate(self.desks) if index != self.desk]
+            number = self.choose(tr("Naar welk scherm?"), names, self.last_desk)
+        if number is not None:
+            self.show_desk(number)
+
+    def show_desk(self, number: int) -> bool:
+        """``False`` if something has to be finished first on the desk in front."""
+        target = self.desks[number]
+        # a window that opened later has to close first, because the program waits for them in that order
+        if any(desk is target for _, desk in self.waiting) and self.waiting[-1][1] is not target:
+            screen, desk = self.waiting[-1]
+            place = next(index for index, other in enumerate(self.desks) if other is desk) + 1
+            self.say(tr("Sluit eerst '{title}' op scherm {number}.", title=clean(screen.title), number=place), "warn")
+            return False
+        self.desk, self.last_desk = number, self.desk
+        return True
+
+    def new_desk(self) -> None:
+        from .menu import MenuScreen
+        if len(self.desks) >= DESKS:
+            self.say(tr("Er zijn al {number} schermen open.", number=DESKS), "warn")
+            return
+        self.desks.append([MenuScreen(self)])
+        self.show_desk(len(self.desks) - 1)
+        self.say(tr("Een nieuw scherm. ^Z gaat terug naar het andere, Esc sluit dit."), "good")
+
+    def close_desk(self) -> None:
+        """Close the desk in front, which only shows the main menu, and go back to the one before."""
+        gone, target = self.desk, self.desks[self.last_desk if self.last_desk != self.desk else self.desk - 1]
+        if self.show_desk(next(index for index, desk in enumerate(self.desks) if desk is target)):
+            del self.desks[gone]
+            self.desk = self.last_desk = next(index for index, desk in enumerate(self.desks) if desk is target)
+            self.last_desk = 0 if self.desk else len(self.desks) - 1
+
+    def close_desks(self) -> bool:
+        """Close the other desks. ``False`` if the user wants to stay on one of them."""
+        here = self.stack
+        for desk in [desk for desk in self.desks if desk is not here]:
+            if not self.show_desk(next(index for index, other in enumerate(self.desks) if other is desk)) or not self.home():
+                return False
+        self.stack = here
+        return True
+
     def loop(self, until: Screen | None = None) -> None:
         """Process keys until the program stops or ``until`` is closed."""
-        while self.running and self.stack and (until is None or until in self.stack):
+        while self.running and self.stack and (until is None or any(until in desk for desk in self.desks)):
             self.draw()
             key = self.term.key(self.screen.wait)
             if key:
@@ -222,7 +286,11 @@ class App:
         """Show a screen and wait for its result."""
         dialogs, self.dialogs = self.dialogs, []
         self.push(screen)
-        self.loop(until=screen)
+        self.waiting.append((screen, self.stack))
+        try:
+            self.loop(until=screen)
+        finally:
+            self.waiting.pop()
         self.dialogs = dialogs
         return screen.result
 
@@ -243,6 +311,8 @@ class App:
             scan(self)
         elif key == "^K" and self.session and self.session.uid:
             clipboard.ask(self)
+        elif key == "^Z" and self.session and self.session.uid:
+            self.switch_desk()
         elif key == "^D" and self.session and self.session.uid:
             self.show_work()
         elif key == "^Y" and self.session and self.session.uid:
@@ -370,6 +440,10 @@ class App:
             term.put(0, columns - width(stamp) - 2 - width(text), text, "cursor")
             stamp += text + " "
         term.put(1, columns - width(right) - 1, right, "dim")
+        if len(self.desks) > 1:
+            text = f" {self.desk + 1}/{len(self.desks)} "
+            term.put(1, columns - width(right) - 2 - width(text), text, "input")
+            right += text + " "
         title = clip(clean(screen.title), columns - 2 * max(width(left), width(stamp)) - 6)
         term.put(0, (columns - width(title)) // 2, title, "barkey")
         if screen.search_bar is None:
@@ -470,12 +544,20 @@ class App:
         return found
 
     def goto(self, text: str = "") -> None:
-        items = [(menu["id"], label) for menu, label in self.menu_items()]
-        dialog = Choice(tr("Ga naar"), items, numbered=False)
-        dialog.filter = text
-        menu_id = self.dialog(dialog)
-        if menu_id is not None:
-            self.open_menu(self.menus[str(menu_id)])
+        """Search for a menu or a record and open it."""
+        found = self.dialog(Finder(self, text))
+        if found is None:
+            return
+        kind, target, *more = found
+        if kind == "menu":
+            self.open_menu(self.menus[str(target)])
+            return
+        name = self.session.call("ir.model", "display_name_for", [target])[0]["display_name"]
+        action = {"type": "ir.actions.act_window", "res_model": target, "name": name}
+        if kind == "record":
+            self.actions.run({**action, "views": [(False, "form")], "res_id": more[0]})
+        else:
+            self.actions.run({**action, "views": [(False, "list"), (False, "form")], "domain": search_domain(target, more[0])})
 
     def visited(self, model: str, record_id: int, title: str, action: dict) -> None:
         """Remember a record for the list of records opened last."""
@@ -527,6 +609,8 @@ class App:
             options.insert(0, ("company", tr("Bedrijf wisselen ({company_name})", company_name=session.company_name)))
         if session.info.get("is_system"):
             options.append(("debug", tr("Technische menu's verbergen") if self.debug else tr("Technische menu's tonen")))
+        if len(self.desks) < DESKS:
+            options.append(("desk", tr("Nog een scherm openen")))
         options += [("about", tr("Over dit systeem")), ("logout", tr("Afmelden")), ("quit", tr("Afmelden en stoppen"))]
         return options
 
@@ -539,6 +623,8 @@ class App:
             self.choose_companies()
         elif choice == "theme":
             self.choose_theme()
+        elif choice == "desk":
+            self.new_desk()
         elif choice == "prefs":
             action = session.call("res.users", "action_get")
             self.actions.run(action, res_id=session.uid)
@@ -562,7 +648,7 @@ class App:
         companies = sorted(self.session.companies.values(), key=lambda c: (c.get("sequence", 0), c["name"]))
         current = (self.session.company_ids or [None])[0]
         main = self.choose(tr("Werken in bedrijf"), [(c["id"], c["name"]) for c in companies], current)
-        if main is None:
+        if main is None or not self.close_desks():
             return
         others = [(c["id"], c["name"]) for c in companies if c["id"] != main]
         # like the browser: another company starts with only its own branches

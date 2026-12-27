@@ -89,6 +89,9 @@ class Terminal:
                 if own and style != "panel":
                     attribute = (attribute | V) & ~U
                 self.styles[style] = self.raised[style] = (pair(basic, curses.COLOR_BLACK) if colors else 0) | attribute
+        # a QR code has to be dark on light, whatever the colours of the screen are
+        light = (pair(BLACK, 231) if rich else pair(curses.COLOR_BLACK, curses.COLOR_WHITE)) if curses.has_colors() else V
+        self.styles["qr"] = self.raised["qr"] = light
         if not colors:
             self.styles["dim"] = self.raised["dim"] = curses.A_DIM
         self.window.bkgd(" ", self.styles["text"] if colors else curses.A_NORMAL)

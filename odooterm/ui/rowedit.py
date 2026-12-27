@@ -104,7 +104,7 @@ class RowEditor(FieldEditor):
     # Typing in a cell
 
     def start_edit(self, record: Record, info: FieldInfo, first: str = "") -> None:
-        self.typing = LineEdit(first or self.initial_text(record, info),
+        self.typing = LineEdit(first or self.initial_text(record, info), secret=info.secret,
                                select=not first and info.type in (*NUMERIC, "date", "datetime"))
 
     def commit(self) -> bool:

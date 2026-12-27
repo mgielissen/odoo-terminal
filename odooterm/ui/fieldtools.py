@@ -21,13 +21,9 @@ def field_actions(form: "FormScreen", info: "FieldInfo", readonly: bool) -> list
     record = form.record
     if info.meta.get("translate") and not readonly and not form.dialog:
         entries.append((("translate", info), tr("Vertalen")))
-    if not readonly and info.type not in NO_DEFAULT and not _secret(info):
+    if not readonly and info.type not in NO_DEFAULT and not info.secret:
         entries.append((("default", info), tr("Standaardwaarde")))
     return entries if record.parent is None else []
-
-
-def _secret(info: "FieldInfo") -> bool:
-    return info.widget == "password" or info.node.flag("password")
 
 
 def translate(form: "FormScreen", info: "FieldInfo") -> None:
