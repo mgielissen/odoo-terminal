@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "odooterm"
-version = "0.1.0"
+version = "0.1.1"
 description = "Old-school ERP: use Odoo 18, 19 and 20 CE from a Linux terminal"
 readme = "README.md"
 requires-python = ">=3.11"

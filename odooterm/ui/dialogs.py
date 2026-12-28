@@ -45,6 +45,10 @@ class Dialog:
     def idle(self) -> None:
         pass
 
+    def unsaved(self) -> bool:
+        """Whether closing without a result loses something the user should be asked about."""
+        return False
+
     def frame(self, term: Terminal, height: int, size: int) -> tuple[int, int, int, int]:
         """Draw the frame; returns (y, x, height, width) of the inside."""
         rows, columns = term.size
@@ -430,6 +434,7 @@ class TextEditor(Dialog):
         self.mention = mention  #: asks for the name to put after an @
         self.document = text if isinstance(text, Document) else None
         self.lines: list[str] = list(text.lines) if isinstance(text, Document) else text.split("\n")
+        self.original = list(self.lines)
         self.row = self.column = self.top = 0
         if mention:  # a message: go on where it ends
             self.row, self.column = len(self.lines) - 1, len(self.lines[-1])
@@ -439,6 +444,9 @@ class TextEditor(Dialog):
                 tr("F8=Afvinken") if any("[" in line.prefix for line in self.document.lines) else tr("**tekst**=Vet"))
         if mention:
             self.hint = tr("F2=Klaar  @=Collega noemen  F6=Bijlage  Esc=Annuleren")
+
+    def unsaved(self) -> bool:
+        return not self.readonly and self.lines != self.original
 
     def _layout(self, size: int) -> list[tuple[int, int, str]]:
         """Screen lines as (line, start column, text), wrapped to the width."""

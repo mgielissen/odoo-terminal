@@ -57,7 +57,9 @@ class Scanner:
             return []
         try:
             return self.session.call(model, "search_read", domain, fields, limit=limit)
-        except ServerError:
+        except ServerError as exc:
+            if not exc.name.endswith(("NotFound", "AccessError")):
+                raise  # something else went wrong; the next time it may work
             self.app.unknown_models.add(model)
             return []
 

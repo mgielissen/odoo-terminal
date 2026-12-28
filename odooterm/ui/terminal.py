@@ -192,7 +192,7 @@ class Terminal:
         return raw
 
     def _escape(self) -> str:
-        """Alt+digit counts as a function key, for terminals without F keys."""
+        """Alt+digit counts as a function key, for terminals without F keys. Any other Alt key does nothing."""
         self.window.timeout(0)
         try:
             follow = self.window.get_wch()
@@ -200,7 +200,14 @@ class Terminal:
             return "ESC"
         if isinstance(follow, str) and follow in _ESCAPED:
             return _ESCAPED[follow]
-        return "ESC"
+        if follow == "\x1b":
+            return "ESC"
+        try:
+            while follow in ("[", "O") or isinstance(follow, str) and (follow.isdigit() or follow in ";?<"):
+                follow = self.window.get_wch()  # the rest of a key that curses does not know
+        except curses.error:
+            pass
+        return ""
 
     def bell(self) -> None:
         curses.beep()

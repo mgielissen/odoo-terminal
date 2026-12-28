@@ -16,6 +16,7 @@ from .search import SearchState
 
 WHOLE = -1  #: cursor position above the hours, on the events without a time
 DAY = 24 * 60
+LIMIT = 1000  #: events to fetch at most
 
 
 @dataclass
@@ -109,6 +110,7 @@ class AgendaScreen(LiveScreen):
         self.hour_top: int | None = None  #: first line shown in a week
         self.height = 24
         self.entries: list[Entry] = []
+        self.missing = 0  #: events in this period that were not fetched
         self.lines: list[tuple[str, Entry | None, dt.date]] = []
         self.index = self.top = 0
         self.reload()
@@ -139,6 +141,8 @@ class AgendaScreen(LiveScreen):
         first, last = self.period()
         year, number, _ = first.isocalendar()
         name = tr("Week {number}, {year}", number=number, year=year) if self.week else f"{month_name(first.month).capitalize()} {first.year}"
+        if self.missing:
+            name += "   " + tr("LET OP: {number} niet getoond, gebruik F7", number=self.missing)
         summary = self.search.summary()
         if self.people is not None:
             names = [self._me()[1]] if self.own else []
@@ -252,8 +256,10 @@ class AgendaScreen(LiveScreen):
         spec = {n: {"fields": {"display_name": {}}} if self.metas.get(n, {}).get("type") == "many2one" else {} for n in names}
         context = {k: v for k, v in self.context.items() if not k.startswith(("search_default_", "default_"))}
         order = self.start if self.metas[self.start].get("sortable", True) else None
-        records = self.session.call(self.model, "web_search_read", expr.join(expr.join(self.search.domain(), self._people_domain()), window), spec,
-                                    limit=1000, order=order, context=context)["records"]
+        found = self.session.call(self.model, "web_search_read", expr.join(expr.join(self.search.domain(), self._people_domain()), window), spec,
+                                  limit=LIMIT, order=order, context=context)
+        records = found["records"]
+        self.missing = max(0, found["length"] - len(records))
         self.entries = sorted((self._entry(event) for event in records if event[self.start]),
                               key=lambda e: (e.begin.date(), not e.above, e.begin))
         self._list()

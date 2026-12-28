@@ -10,7 +10,7 @@ import traceback
 from pathlib import Path
 from typing import Any, Callable
 
-from .. import i18n
+from .. import expr, i18n
 from ..config import Config
 from ..i18n import tr
 from ..rpc import AuthFailed, OdooError, ServerError, Session, SessionExpired, TotpRequired
@@ -76,6 +76,9 @@ class App:
 
     def _main(self, window) -> None:
         self.term = Terminal(window, self.config.theme)
+        if self.config.damaged:
+            self.message(tr("Het instellingenbestand {path} kan niet worden gelezen. Bij het bewaren van nieuwe instellingen blijft "
+                            "het oude bestand bestaan als {spare}.", path=self.config.path, spare=self.config.spare_path().name), tr("Let op"))
         while self.running:
             self.stack, self.dialogs = [], []
             if self.session is None or not self.session.uid:
@@ -112,6 +115,7 @@ class App:
             pass
         i18n.use(self.session.context.get("lang"))
         self.locale = Locale(lang, self.session.context.get("tz") or None, self.session.info.get("currencies"))
+        expr.use_timezone(self.locale.tz)
 
     def refresh_user(self) -> None:
         """Pick up changed preferences (language, time zone) without logging in again."""
@@ -503,7 +507,11 @@ class App:
     def dialog(self, dialog: Dialog) -> Any:
         self.dialogs.append(dialog)
         try:
-            while not dialog.done and self.running:
+            while self.running:
+                if dialog.done:
+                    if dialog.result is not None or not dialog.unsaved() or self.confirm(tr("Getypte tekst weggooien?")):
+                        break
+                    dialog.done = False
                 self.draw()
                 key = self.term.key(dialog.poll)
                 if key == "RESIZE" or key == "^L":

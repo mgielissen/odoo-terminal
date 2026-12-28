@@ -168,3 +168,51 @@ def test_config_with_the_old_dutch_names(tmp_path):
     assert "[screen]\ntheme = green\nlast = work" in path.read_text()
     assert "[profile work]" in path.read_text() and "user = jane" in path.read_text()
     assert Config.load(path) == old
+
+
+@pytest.mark.parametrize("content", [b"[screen\ntheme = amber\n", b"\xff\xfe\x00broken", b"[profile a]\nurl = x\nurl = y\n"])
+def test_damaged_settings_are_kept(tmp_path, content):
+    from odooterm.config import Config
+    path = tmp_path / "config.ini"
+    path.write_bytes(content)
+    for number in range(2):
+        config = Config.load(path)
+        assert config.damaged
+        spare = config.spare_path()
+        config.remember("https://a.example", "a", "jane")
+        assert spare.read_bytes() == content and not config.damaged and "a" in Config.load(path).profiles
+        config.save()
+        path.write_bytes(content)
+    assert len(list(tmp_path.glob("*.damaged*"))) == 2
+    assert not Config.load(tmp_path / "none.ini").damaged
+
+
+def test_any_error_puts_a_record_back(monkeypatch):
+    from odooterm import arch
+    from odooterm.record import Record
+    fields = {"name": arch.FieldInfo("name", {"type": "char"}, onchange=True)}
+    record = Record(type("S", (), {"context": {}, "company_ids": [1], "uid": 1})(), "x", fields, id=1)
+    record.reset({"name": "old"})
+    monkeypatch.setattr(record, "_onchange", lambda names: 1 / 0)
+    with pytest.raises(ZeroDivisionError):
+        record.set("name", "new")
+    assert record.data["name"] == "old" and not record.dirty and not record.changed
+
+
+def test_alt_keys_are_not_escape():
+    from collections import deque
+    import curses
+    from odooterm.ui.terminal import Terminal
+
+    class Window:
+        def __init__(self, keys): self.keys = deque(keys)
+        def timeout(self, _): pass
+        def get_wch(self):
+            if not self.keys:
+                raise curses.error
+            return self.keys.popleft()
+    for keys, name in (("\x1b", "ESC"), ("\x1b\x1b", "ESC"), ("\x1b2", "F2"), ("\x1bx", ""), ("\x1b[1;9Zx", "")):
+        term = Terminal.__new__(Terminal)
+        term.window = Window(keys)
+        assert term.key() == name
+        assert term.key() == ("x" if keys.endswith("Zx") else "")

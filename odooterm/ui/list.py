@@ -362,6 +362,8 @@ class ListScreen(LiveScreen):
         if condition and expr.test(condition, row_names(data, self.metas, self.search.names())):
             return ""
         value = data.get(column.name)
+        if column.secret:
+            return "********" if value else ""
         text = display(value, column.meta, self.app.locale, widget=column.widget,
                        currency=currency_of(column.meta, column.node, data), node=column.node)
         return "" if column.widget == "list_activity" and text == "(0)" else text
@@ -481,6 +483,8 @@ class ListScreen(LiveScreen):
         if self.marked:
             number = len(self.marked)
             text += "   " + tr("{number} gemarkeerd", number=number)
+        if hidden := len(self.options.keys() - {row.data["id"] for row in self.rows if row.kind == "record"}):
+            text += "   " + tr("{number} keuze(s) op andere bladzijden", number=hidden)
         term.put(y, columns - width(text) - 1, text, "dim")
 
     def _sum_text(self, column: arch.Column) -> str:
@@ -849,6 +853,9 @@ class ListScreen(LiveScreen):
         options, self.options = self.options, {}
         delete = [i for i, o in options.items() if o == "4"]
         copy = [i for i, o in options.items() if o == "3"]
+        if copy and not (self.can_create and self.root.flag("duplicate", True)):
+            self.app.say(tr("In deze lijst kunt u niets kopiëren."), "warn")
+            copy = []
         view = [(i, o) for i, o in options.items() if o in "25"]
         if delete:
             self._delete(delete)
@@ -868,10 +875,18 @@ class ListScreen(LiveScreen):
         self.session.call(self.model, "copy", [record_id], context=self.call_context)
         self.app.say(tr("Gekopieerd."), "good")
 
+    def _listing(self, ids: list[int]) -> str:
+        """The names of records, also of those on another page."""
+        rows = self.session.call(self.model, "read", ids[:8], ["display_name"], context=self.call_context)
+        names = [clip(clean(row["display_name"]), 60) for row in rows]
+        if len(ids) > len(names):
+            names.append(tr("en nog {number}", number=len(ids) - len(names)))
+        return "\n".join(names)
+
     def _delete(self, ids: list[int]) -> None:
         if not self.can_delete:
             self.app.say(tr("In deze lijst kunt u niets verwijderen."), "warn")
-        elif ids and self.app.confirm(tr("{number} record(s) definitief verwijderen?", number=len(ids)),
+        elif ids and self.app.confirm(tr("{number} record(s) definitief verwijderen?", number=len(ids)) + "\n\n" + self._listing(ids),
                                       tr("Verwijderen"), tr("Behouden")):
             self.session.call(self.model, "unlink", ids, context=self.call_context)
             self.marked = {i: None for i in self.marked if i not in ids}

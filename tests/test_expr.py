@@ -52,3 +52,35 @@ def test_field_named_like_a_function():
 
 def test_dates_become_text():
     assert expr.domain("[('d', '>=', datetime.date(2026, 1, 31) + relativedelta(months=1))]") == [["d", ">=", "2026-02-28"]]
+
+
+def test_today_is_the_day_of_the_user(monkeypatch):
+    import datetime as dt
+    from zoneinfo import ZoneInfo
+
+    class Clock(dt.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return dt.datetime(2026, 12, 31, 23, 30, tzinfo=dt.timezone.utc).astimezone(tz)
+    monkeypatch.setattr(expr.dt, "datetime", Clock)
+    monkeypatch.setattr(expr, "_zone", ZoneInfo("Europe/Amsterdam"))
+    assert expr.evaluate("context_today().strftime('%Y-%m-%d')") == expr.evaluate("today") == "2027-01-01"
+    assert expr.evaluate("time.strftime('%Y')") == "2027"
+    monkeypatch.setattr(expr, "_zone", ZoneInfo("America/New_York"))
+    assert expr.evaluate("context_today().strftime('%Y-%m-%d')") == "2026-12-31"
+
+
+def test_midnight_of_the_user_in_utc(monkeypatch):
+    from zoneinfo import ZoneInfo
+    monkeypatch.setattr(expr, "_zone", ZoneInfo("Europe/Amsterdam"))
+    text = "datetime.datetime.combine(datetime.date(2026, 7, 1), datetime.time(0, 0, 0)).to_utc()"
+    assert expr.evaluate(text) == "2026-06-30 22:00:00"
+
+
+def test_domains_as_text():
+    mine, state = "[('user_id', '=', uid)]", "['|', ('state', '=', 'draft'), ('state', '=', 'sent'), ('active', '=', True)]"
+    text = expr.join_text(mine, "[]", state)
+    assert "uid" in text and expr.domain(text, {"uid": 7}) == expr.join(expr.domain(mine, {"uid": 7}), expr.domain(state))
+    assert expr.join_text() == expr.join_text("[]") == "[]"
+    with pytest.raises(expr.ExprError):
+        expr.join_text("uid")

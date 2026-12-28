@@ -182,7 +182,7 @@ class Record:
                 self._onchange([name for name in values if self.fields[name].onchange])
             if self.parent is not None and self.lines is not None:
                 self.lines.notify()
-        except OdooError:
+        except Exception:
             self.restore(before)
             raise
 

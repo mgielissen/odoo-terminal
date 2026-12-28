@@ -577,6 +577,11 @@ class Column:
         return self.meta.get("type") in ("integer", "float", "monetary") and not self.meta.get("selection")
 
     @property
+    def secret(self) -> bool:
+        """A password: never show what it is."""
+        return self.widget == "password" or self.node.flag("password")
+
+    @property
     def fixed(self) -> bool:
         """Numbers and dates are never cut off."""
         return self.numeric or self.meta.get("type") in ("date", "datetime")

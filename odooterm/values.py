@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 import html
+import math
 import re
 import unicodedata
 from html.parser import HTMLParser
@@ -17,6 +18,10 @@ X2MANY = {"one2many", "many2many"}
 TEXTUAL = {"char", "text", "html"}
 SERVER_DATE = "%Y-%m-%d"
 SERVER_DATETIME = "%Y-%m-%d %H:%M:%S"
+
+
+#: a number with spaces between the thousands
+_SPACED = re.compile(r"(?<![\d.,])[1-9]\d{0,2}(\s\d{3})+(?!\d)")
 
 
 class InputError(ValueError):
@@ -148,6 +153,11 @@ def server_date(value: Any) -> dt.date:
     return dt.datetime.strptime(full_year(value)[:10], SERVER_DATE).date()
 
 
+#: 14:30, 14:30:15, 2:30 PM or 2pm, at the end of a text
+_CLOCK = re.compile(r"(?:^|\s)(?P<hour>\d{1,2})(?::(?P<minute>\d{2})(?::(?P<second>\d{2}))?(?:\s*(?P<half>[ap])\.?m\.?)?"
+                    r"|\s*(?P<bare>[ap])\.?m\.?)$", re.I)
+
+
 class Locale:
     """Notation of numbers, dates and currency, and the time zone of the user."""
 
@@ -181,7 +191,10 @@ class Locale:
 
     def parse_number(self, text: str) -> float:
         """Read a number; a simple calculation such as ``12*1,21`` is allowed too."""
-        raw = text.strip().replace(" ", "").replace("\xa0", "")
+        raw = _SPACED.sub(lambda match: re.sub(r"\s", "", match[0]), text.strip())
+        if re.search(r"[\d.,]\s+[\d.,]", raw):  # 3 2 is not 32
+            raise InputError(tr("'{text}' is geen geldig getal", text=text))
+        raw = re.sub(r"\s", "", raw)
         if not raw:
             return 0.0
         tokens = re.findall(r"[\d.,]+|[-+*/()]", raw)
@@ -189,8 +202,12 @@ class Locale:
             raise InputError(tr("'{text}' is geen geldig getal", text=text))
         numbers = [self._token(t, text) if t[0] in "0123456789.," else t for t in tokens]
         if len(tokens) == 1:
-            return float(numbers[0])
-        return _calculate("".join(numbers), text)
+            value = float(numbers[0])
+        else:
+            value = _calculate("".join(numbers), text)
+        if not math.isfinite(value):
+            raise InputError(tr("'{text}' is geen geldig getal", text=text))
+        return value
 
     def _token(self, token: str, text: str) -> str:
         if self.decimal in token:
@@ -200,9 +217,9 @@ class Locale:
             token = token.replace(self.decimal, ".")
         elif self.thousands and self.thousands in token:
             groups = token.split(self.thousands)
-            if all(len(g) == 3 for g in groups[1:]) and groups[0]:
+            if all(len(g) == 3 for g in groups[1:]) and re.fullmatch(r"[1-9]\d{0,2}", groups[0]):
                 token = "".join(groups)
-            elif len(groups) == 2:  # 12.5 on the numeric keypad
+            elif len(groups) == 2:  # 12.5 or 0.125 on the numeric keypad
                 token = ".".join(groups)
         try:
             return repr(float(token))
@@ -219,6 +236,8 @@ class Locale:
             return ""
         local = self.to_local(value)
         fmt = self.time_format if seconds else self.time_format.replace(":%S", "")
+        # the names of the computer's own language are not always AM and PM
+        fmt = fmt.replace("%p", "AM" if local.hour < 12 else "PM")
         return local.strftime(f"{self.date_format} {fmt}")
 
     def to_local(self, value: str) -> dt.datetime:
@@ -283,11 +302,17 @@ class Locale:
         raw = text.strip()
         if raw.lower() in ("n", "nu", "now"):
             return dt.datetime.now(dt.timezone.utc).strftime(SERVER_DATETIME)
-        match = re.search(r"(?:^|\s)(\d{1,2}):(\d{2})(?::(\d{2}))?$", raw)
+        match = _CLOCK.search(raw)
         clock = dt.time()
         if match:
+            hour, half = int(match["hour"]), (match["half"] or match["bare"] or "").lower()
+            if not half and 1 <= hour <= 12 and "%p" in self.time_format:
+                raise InputError(tr("Zet AM of PM achter de tijd."))
             try:
-                clock = dt.time(int(match[1]), int(match[2]), int(match[3] or 0))
+                if half and not 1 <= hour <= 12:
+                    raise ValueError
+                hour = hour % 12 + (12 if half == "p" else 0) if half else hour
+                clock = dt.time(hour, int(match["minute"] or 0), int(match["second"] or 0))
             except ValueError:
                 raise InputError(tr("'{text}' is geen geldige tijd", text=text)) from None
             raw = raw[: match.start()].strip()

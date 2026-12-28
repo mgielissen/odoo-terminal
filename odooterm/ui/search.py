@@ -27,6 +27,12 @@ class Facet:
     name: str = ""
     periods: list[str] = field(default_factory=list)  #: the choices of a date filter, named as in Odoo
     values: list = field(default_factory=list)  #: the choices in the search panel
+    source: str = ""  #: the domain as a formula, if it depends on the user or the day
+
+
+def _text(domain: Any) -> str:
+    """A domain of a view as text."""
+    return domain.strip() or "[]" if isinstance(domain, str) else repr(domain or [])
 
 
 class SearchState:
@@ -116,7 +122,8 @@ class SearchState:
         if self.active(item):
             self.facets = [f for f in self.facets if f.name != item.name]
         else:
-            self.facets.append(Facet(item.label, expr.domain(item.domain, self.names()), f"filter:{item.group}", item.name))
+            self.facets.append(Facet(item.label, expr.domain(item.domain, self.names()), f"filter:{item.group}", item.name,
+                                     source=_text(item.domain)))
 
     def shown(self, item: arch.Filter) -> bool:
         """Some filters only exist to be switched on by an action."""
@@ -180,12 +187,28 @@ class SearchState:
         option = next((o for o in item.options if f"custom_{o.name}" == chosen[0]), None)
         if option:
             domains, labels = [expr.domain(option.domain, names)], [option.label]
+            sources = [_text(option.domain)]
         else:
             ranges = [self._between(chosen[0])] if chosen[0] in ("today", "week") or chosen[0].startswith("range:") else \
                 self._ranges(item, chosen)
             domains, labels = [self.range_domain(item.date, start, end) for start, end, _ in ranges], [label for *_, label in ranges]
+            sources = [self._period_source(item.date, chosen[0])] if chosen[0] in ("today", "week") else [repr(domain) for domain in domains]
         domain = expr.join(expr.join(*domains, operator="|"), expr.domain(item.domain, names))
-        return Facet(f"{item.label}: {' / '.join(labels)}", domain, f"date:{item.name}", item.name, chosen)
+        try:
+            source = expr.join_text(expr.join_text(*sources, operator="|"), _text(item.domain))
+        except expr.ExprError:
+            source = ""
+        return Facet(f"{item.label}: {' / '.join(labels)}", domain, f"date:{item.name}", item.name, chosen, source=source)
+
+    def _period_source(self, field: str, period: str) -> str:
+        """Today or this week as a formula that Odoo understands too."""
+        start = "context_today()" if period == "today" else "(context_today() + relativedelta(days=-6, weekday=0))"
+        end = f"({start} + relativedelta(days={1 if period == 'today' else 7}))"
+        if self.metas[field]["type"] == "datetime":
+            bounds = [f"datetime.datetime.combine({day}, datetime.time(0, 0, 0)).to_utc().strftime('%Y-%m-%d %H:%M:%S')" for day in (start, end)]
+        else:
+            bounds = [f"{day}.strftime('%Y-%m-%d')" for day in (start, end)]
+        return f"[({field!r}, '>=', {bounds[0]}), ({field!r}, '<', {bounds[1]})]"
 
     def _ranges(self, item: arch.Filter, chosen: list[str]) -> list[tuple[dt.date, dt.date, str]]:
         """Every month and quarter in every chosen year, or the whole years."""
@@ -318,7 +341,7 @@ class SearchState:
         """A favourite replaces the whole search: filters, grouping, order and the settings of a report."""
         context = expr.context(favorite.get("context"), self.names())
         self.facets = [Facet(clean(favorite["name"]), expr.domain(favorite.get("domain"), self.names()), "favorite",
-                             f"favorite:{favorite['id']}")]
+                             f"favorite:{favorite['id']}", source=_text(favorite.get("domain")))]
         group = context.pop("group_by", []) or []
         self.group_by = [group] if isinstance(group, str) else list(group)
         self.extra_context = context
@@ -346,7 +369,7 @@ class SearchState:
             {"user_id": False if scope == "all" else uid}
         sort = [part.strip() for part in self.order.split(",") if part.strip()]
         context = {**self.extra_context, **self.view_context, "group_by": self.group_by}
-        values = {"name": name, "model_id": self.model, "domain": repr(self._own_domain()), "context": repr(context),
+        values = {"name": name, "model_id": self.model, "domain": self._own_domain(), "context": repr(context),
                   "sort": json.dumps(sort), "is_default": scope == "default", "action_id": self.action.get("id") or False, **owner}
         if scope == "default":  # only one search can come first
             others = [f["id"] for f in self.favorites if f.get("is_default") and not _shared(f) and f is not same]
@@ -373,12 +396,16 @@ class SearchState:
         self.app.session.forget_views()
         self.favorites = [other for other in self.favorites if other is not favorite]
 
-    def _own_domain(self) -> list:
-        base, self.base = self.base, []
-        try:
-            return self.domain()
-        finally:
-            self.base = base
+    def _own_domain(self) -> str:
+        """The search without what the action adds, as text for a favourite. Formulas stay formulas, as in the browser."""
+        groups: dict[str, list[str]] = {}
+        for facet in self.facets:
+            try:
+                source = expr.join_text(facet.source or repr(facet.domain))
+            except expr.ExprError:  # no plain list, so only what it comes down to now
+                source = repr(facet.domain)
+            groups.setdefault(facet.group, []).append(source)
+        return expr.join_text(*(expr.join_text(*sources, operator="|") for sources in groups.values() if "[]" not in sources))
 
     def draft(self) -> "SearchState":
         """A copy to make choices in."""

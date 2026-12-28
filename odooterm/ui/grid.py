@@ -71,7 +71,7 @@ class GridMixin:
         info = line.fields[column.name]
         if column.name == "product_id" and not line.data.get("product_id") and line.data.get("name"):
             return clean(line.data["name"])
-        if column.meta.get("type") in ("text", "html", "char") and isinstance(line.data.get(column.name), str):
+        if not column.secret and column.meta.get("type") in ("text", "html", "char") and isinstance(line.data.get(column.name), str):
             return display(line.data[column.name], column.meta, self.app.locale)
         return self.text_value(line, info, column.node)
 

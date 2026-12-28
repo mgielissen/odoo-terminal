@@ -42,6 +42,11 @@ class Source:
     sample: str
     path: str = ""  #: the field it goes to; empty is skip
     create: bool = False  #: make records for names that do not exist yet
+    chosen: bool = False  #: by the user, not suggested by Odoo
+
+
+def _wrong(messages: list[dict]) -> bool:
+    return any(message.get("type") != "warning" for message in messages)
 
 
 def flatten(tree: list[dict], path: str = "", label: str = "") -> list[Target]:
@@ -71,6 +76,7 @@ class ImportScreen(Screen):
         self.messages: list[str] = []
         self.verdict = ("", "text")  #: outcome of the last trial
         self.lines = 0
+        self.skip = 0  #: lines at the start that are in Odoo already, after an import that stopped halfway
         self.index = self.top = 0
         self.room = 1
         try:
@@ -89,15 +95,17 @@ class ImportScreen(Screen):
 
     @property
     def subtitle(self):
-        return f"{self.path.name}   " + tr("{number} regels", number=self.lines)
+        text = f"{self.path.name}   " + tr("{number} regels", number=self.lines)
+        return text + ("   " + tr("de eerste {number} zijn al geïmporteerd", number=self.skip) if self.skip else "")
 
     def keys(self):
         return [("F2", tr("Importeren")), ("T", tr("Proef")), ("Enter", tr("Veld kiezen")), ("Del", tr("Overslaan")),
                 ("N", tr("Nieuwe aanmaken")), ("F8", tr("Bestand")), *([("F9", tr("Alle meldingen"))] if self.messages else []),
                 ("F12", tr("Terug"))]
 
-    def read(self) -> None:
-        """Let Odoo read the file and suggest a field for every column."""
+    def read(self, *, keep: bool = False) -> None:
+        """Let Odoo read the file and suggest a field for every column; ``keep`` holds on to the fields of before."""
+        before = self.columns
         found = self.session.call("base_import.import", "parse_preview", [self.number], self.options, context=self.context)
         if found.get("error"):
             raise OdooError(tr("Dit bestand kan niet worden gelezen: {reason}", reason=clean(found["error"])))
@@ -108,6 +116,10 @@ class ImportScreen(Screen):
         matches = {int(key): "/".join(path) for key, path in (found.get("matches") or {}).items()}
         self.columns = [Source(clean(name), ", ".join(clean(value) for value in sample if value), matches.get(number, ""))
                         for number, (name, sample) in enumerate(zip(names, samples))]
+        if keep and len(before) == len(self.columns):
+            for old, new in zip(before, self.columns):
+                if (old.chosen or not new.path) and (not old.path or old.path in self.targets):
+                    new.path, new.create, new.chosen = old.path, old.create, old.chosen
         lines = found.get("num_rows") or found.get("file_length") or 0  # the second is the name in Odoo 18
         self.lines = max(0, lines - self.options["has_headers"])
         self.messages, self.verdict = [], ("", "text")
@@ -162,12 +174,12 @@ class ImportScreen(Screen):
         elif key in ("ENTER", "F4"):
             self.choose(column)
         elif key in ("DEL", "BACK"):
-            column.path, column.create = "", False
+            column.path, column.create, column.chosen = "", False, True
             self._changed()
         elif key.lower() == "n":
             target = self.targets.get(column.path)
             if target and target.relation:
-                column.create = not column.create
+                column.create, column.chosen = not column.create, True
                 self._changed()
             else:
                 self.app.say(tr("Dit kan alleen bij een veld dat naar andere records verwijst."), "warn")
@@ -182,7 +194,7 @@ class ImportScreen(Screen):
             for target in self.targets.values()]
         path = self.app.choose(tr("Veld voor '{name}'", name=column.name), items, column.path)
         if path is not None and path != column.path:
-            column.path, column.create = path, False
+            column.path, column.create, column.chosen = path, False, True
             self._changed()
 
     def settings(self) -> None:
@@ -204,10 +216,14 @@ class ImportScreen(Screen):
         choice = self.app.choose(tr("Bestand"), items)
         if choice == "has_headers":
             options["has_headers"] = not options["has_headers"]
+            if self.skip:  # the first line counts now, or does not count any more
+                self.skip += -1 if options["has_headers"] else 1
         elif choice == "sheet":
             sheet = self.app.choose(tr("Werkblad"), [(name, clean(name)) for name in options["sheets"]], options["sheet"])
             if not sheet:
                 return
+            if sheet != options["sheet"]:
+                self.skip = 0
             options["sheet"] = sheet
         elif choice == "separator":
             mark = self.app.choose(tr("Scheidingsteken"), list(marks.items()), options["separator"])
@@ -236,16 +252,16 @@ class ImportScreen(Screen):
             return
         else:
             return
-        self.read()
+        self.read(keep=choice in ("has_headers", "encoding"))
 
     # Importing
 
     def _send(self, dryrun: bool) -> tuple[int, list[dict]]:
-        """Import everything in parts; returns the number of records and the messages."""
+        """Import everything in parts, each of them kept or refused as a whole; returns the number of records and the messages."""
         fields = [column.path or False for column in self.columns]
         names = [column.name.strip().lower() for column in self.columns]
         create = {column.path: True for column in self.columns if column.create}
-        done, messages, skip = 0, [], 0
+        done, messages, skip = 0, [], self.skip
         while True:
             self.app.busy(tr("Proef") if dryrun else tr("Importeren"))
             options = {**self.options, "skip": skip, "limit": LIMIT, "name_create_enabled_fields": create}
@@ -257,9 +273,13 @@ class ImportScreen(Screen):
                 start = skip + (2 if self.options["has_headers"] else 1)
                 messages.append({**message, "first": rows["from"] + start if rows else 0, "last": rows["to"] + start if rows else 0})
             following = answer.get("nextrow") or 0
-            if following <= skip or (messages and not dryrun):
+            if not dryrun and _wrong(messages):
+                return done, messages
+            if following <= skip:
                 return done, messages
             skip = following
+            if not dryrun:
+                self.skip = skip  # after an error only what comes next has to be imported
 
     def _explain(self, messages: list[dict]) -> list[str]:
         """The messages as text; the same message for several lines only once."""
@@ -283,7 +303,7 @@ class ImportScreen(Screen):
             return False
         done, messages = self._send(True)
         self.messages = self._explain(messages)
-        wrong = any(message.get("type") != "warning" for message in messages)
+        wrong = _wrong(messages)
         if wrong:
             self.verdict = (tr("Zo kan het niet worden geïmporteerd:"), "error")
         else:
@@ -293,15 +313,20 @@ class ImportScreen(Screen):
     def run(self) -> None:
         if not self.trial():
             return
-        question = tr("{number} regels importeren in '{title}'?", number=self.lines, title=self.name)
+        question = tr("{number} regels importeren in '{title}'?", number=self.lines - self.skip, title=self.name)
         if self.messages:
             question += "\n\n" + "\n".join(self.messages[:10])
         if not self.app.confirm(question, tr("Importeren"), tr("Terug")):
             return
+        self._changed()  # what the trial said is over once something is imported
+        before = self.skip
         done, messages = self._send(False)
-        if any(message.get("type") != "warning" for message in messages):
+        if _wrong(messages):
             self.messages = self._explain(messages)
-            self.verdict = (tr("Er ging iets mis; {number} records zijn wel geïmporteerd.", number=done), "error")
+            text = tr("Er ging iets mis; {number} records zijn wel geïmporteerd.", number=done)
+            if self.skip > before:
+                text += " " + tr("F2 gaat daarna verder.")
+            self.verdict = (text, "error")
             return
         self.app.pop(force=True)
         self.app.say(tr("{number} records geïmporteerd.", number=done), "good")

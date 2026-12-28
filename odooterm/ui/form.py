@@ -8,7 +8,7 @@ from typing import Any
 from .. import arch, expr
 from ..arch import (ButtonItem, ColumnsItem, FieldInfo, FieldItem, NotebookItem, TextItem, TitleItem)
 from ..i18n import Text, tr
-from ..record import Invalid, Lines, Record
+from ..record import CREATE, Invalid, Lines, Record
 from ..rpc import OdooError, ServerError
 from ..values import NUMERIC, InputError, clean, clip, html_to_text, leader, pad, width, wrap
 from .clipboard import record_link, table
@@ -1019,18 +1019,27 @@ class LineScreen(FormScreen):
 
     def press(self, node):
         """A button on a line only works once everything has been saved."""
-        owner, line = self.owner, self.record
-        position = line.lines.records.index(line)
-        name = line.lines.info.name
+        owner, line, lines = self.owner, self.record, self.record.lines
+        name = lines.info.name
         if not self.commit():
             return
         self.accepted = True
         self.app.pop(force=True, resume=False)
-        if owner.save():
-            records = owner.record.data[name].records
-            if position < len(records):
-                saved = records[position]
-                owner._execute(node, saved.model, [saved.id], saved.names())
+        # Saving gives new lines a number, may leave out empty ones and puts them in the order of the server
+        lines.abandon()
+        known = {other.id for other in lines.records if other.id}
+        created = [op[1] for op in lines.ops if op[0] == CREATE and op[1] in {other.virtual for other in lines.records if not other.id}]
+        if not owner.save():
+            return
+        saved = {other.id: other for other in owner.record.data[name].records}
+        found = line.id
+        if not found and line.virtual in created:  # Odoo makes them in the order in which they are sent
+            new = sorted(saved.keys() - known)
+            found = new[created.index(line.virtual)] if len(new) == len(created) else None
+        if found in saved:
+            owner._execute(node, saved[found].model, [found], saved[found].names())
+        else:
+            self.app.say(tr("De regel is na het bewaren niet teruggevonden; kies de opdracht opnieuw."), "warn")
 
     def can_close(self) -> bool:
         if self.editing:

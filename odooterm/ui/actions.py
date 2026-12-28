@@ -140,6 +140,7 @@ class Actions:
             if kind == "ir.actions.client":
                 return self.client(action, context, on_close)
             raise OdooError(tr("Actie van het type {kind} wordt niet ondersteund.", kind=kind))
+        raise OdooError(tr("Odoo blijft vervolgacties sturen; na {number} is het programma gestopt.", number=20))
 
     def _infos(self, action: dict) -> None:
         effect = action.get("effect") or {}

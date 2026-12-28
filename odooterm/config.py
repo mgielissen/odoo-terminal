@@ -37,16 +37,18 @@ class Config:
     last: str = ""
     printer: str = ""
     profiles: dict[str, Profile] = field(default_factory=dict)
+    damaged: bool = False  #: there is a file, but it cannot be read
 
     @classmethod
     def load(cls, path: Path | None = None) -> "Config":
         path = path or default_path()
         parser = configparser.ConfigParser(interpolation=None)
+        config = cls(path)
         try:
-            parser.read(path, encoding="utf-8")
+            config.damaged = not parser.read(path, encoding="utf-8") and path.exists()
         except (configparser.Error, OSError, UnicodeDecodeError):
             parser = configparser.ConfigParser(interpolation=None)
-        config = cls(path)
+            config.damaged = True
         for section in parser.sections():
             values = {OLD_NAMES.get(key, key): value for key, value in parser[section].items()}
             kind, _, name = section.partition(" ")
@@ -74,7 +76,17 @@ class Config:
         temporary = self.path.with_suffix(".tmp")
         with os.fdopen(os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as f:
             parser.write(f)
+        if self.damaged:  # the profiles in it may still be saved by hand
+            self.path.replace(self.spare_path())
+            self.damaged = False
         temporary.replace(self.path)
+
+    def spare_path(self) -> Path:
+        """Where a file that cannot be read is kept."""
+        number, path = 2, self.path.with_name(self.path.name + ".damaged")
+        while path.exists():
+            number, path = number + 1, self.path.with_name(f"{self.path.name}.damaged-{number}")
+        return path
 
     def find(self, url: str = "") -> Profile | None:
         """The profile used last or, given an address, the profile of that server."""

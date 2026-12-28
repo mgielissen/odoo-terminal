@@ -1548,3 +1548,201 @@ def test_terminal_without_a_clipboard(driver, monkeypatch):
     monkeypatch.setenv("TERM", "linux")
     driver.send("^K", "ENTER")
     assert "geen klembord" in driver.app.status and not hasattr(driver.term, "copied")
+
+
+def test_pivot_keeps_customers_with_the_same_name_apart(driver, session):
+    people = session.call("res.partner", "create", [{"name": "Zz Jan"}, {"name": "Zz Jan"}])
+    leads = session.call("crm.lead", "create", [
+        {"name": "Zz kans", "type": "opportunity", "partner_id": person, "expected_revenue": amount} for person, amount in zip(people, (100, 40))])
+    try:
+        driver.do(lambda: driver.app.actions.run({
+            "type": "ir.actions.act_window", "res_model": "crm.lead", "name": "Zz", "views": [[False, "pivot"], [False, "list"]],
+            "domain": [["id", "in", leads]], "context": {"pivot_measures": ["expected_revenue"], "pivot_row_groupby": ["partner_id"],
+                                                         "pivot_column_groupby": []}}))
+        screen = driver.app.screen
+        driver.send("IDLE")
+        figures = lambda: [entry["values"].get(("__total", "expected_revenue")) for _, _, entry in screen.table]
+        assert sorted(figures()) == [40, 100, 140] and [label for _, label, _ in screen.table[:-1]] == ["Zz Jan"] * 2
+        for index in range(2):
+            screen.index = index
+            amount = figures()[index]
+            driver.send("ENTER", "IDLE")
+            shown = session.call("crm.lead", "read", [row.data["id"] for row in driver.app.screen.rows], ["expected_revenue"])
+            assert [row["expected_revenue"] for row in shown] == [amount]
+            driver.send("F12")
+        screen.rows_by, screen.cols_by = ["type"], ["partner_id"]
+        driver.do(screen.reload)
+        assert [screen._header(header) for header in screen.headers] == ["Zz Jan", "Zz Jan", "Totaal"]
+        assert sorted(screen.table[0][2]["values"].values()) == [40, 100, 140]
+    finally:
+        session.call("crm.lead", "unlink", leads)
+        session.call("res.partner", "unlink", people)
+
+
+@pytest.fixture
+def long_import(driver, session, tmp_path, monkeypatch):
+    """A file of five lines, imported two at a time."""
+    from odooterm.ui import importer
+    monkeypatch.setattr(importer, "LIMIT", 2)
+    source = tmp_path / "vijf.csv"
+    source.write_text("name;ref\n" + "".join(f"Zz blok {n};{n}\n" for n in range(1, 6)), encoding="utf-8")
+    open_action(driver, "contacts.action_contacts")
+    driver.send("F9", "=import", "ENTER", f"={source}", "ENTER")
+    screen = driver.app.screen
+    for column, path in zip(screen.columns, ("name", "ref")):
+        column.path = path
+    screen.references = lambda: sorted(row["ref"] for row in session.call("res.partner", "search_read", [["name", "like", "Zz blok"]], ["ref"]))
+    yield screen
+    session.call("res.partner", "unlink", session.call("res.partner", "search", [["name", "like", "Zz blok"]]))
+
+
+def test_import_goes_on_after_a_warning(driver, session, long_import, monkeypatch):
+    call = session.call
+
+    def warn(model, method, *args, **kwargs):
+        answer = call(model, method, *args, **kwargs)
+        if method == "execute_import":
+            answer["messages"] = [{"type": "warning", "message": "Zomaar"}]
+        return answer
+    monkeypatch.setattr(session, "call", warn)
+    driver.send("F2", "RIGHT", "ENTER")
+    assert driver.app.screen is not long_import and long_import.references() == list("12345") and "5 records" in driver.app.status
+
+
+def test_import_goes_on_where_it_stopped(driver, session, long_import, monkeypatch):
+    call, broken = session.call, [True]
+
+    def refuse(model, method, *args, **kwargs):
+        if method == "execute_import" and not kwargs["dryrun"] and args[3]["skip"] == 2 and broken:
+            broken.clear()
+            return {"ids": False, "messages": [{"type": "error", "message": "Kapot"}]}
+        return call(model, method, *args, **kwargs)
+    monkeypatch.setattr(session, "call", refuse)
+    text = driver.send("F2", "RIGHT", "ENTER")
+    assert driver.app.screen is long_import and long_import.references() == ["1", "2"]
+    assert "de eerste 2 zijn al" in text and "2 records zijn wel" in text
+    driver.send("F2", "RIGHT", "ENTER")
+    assert driver.app.screen is not long_import and long_import.references() == list("12345")
+
+
+def test_import_keeps_the_fields_with_other_headings(driver, long_import):
+    driver.send("HOME", "DEL", "F8", "ENTER")
+    assert [column.path for column in long_import.columns] == ["", "ref"] and long_import.lines == 6
+
+
+def test_button_on_a_line_after_saving(driver, session, monkeypatch):
+    from odooterm.ui.form import LineScreen
+    partner = session.call("res.partner", "search", [["is_company", "=", True]], limit=1)[0]
+    order = session.call("sale.order", "create", {"partner_id": partner, "order_line": [
+        [0, 0, {"display_type": "line_note", "name": f"Zz {n}", "sequence": 50 - n}] for n in range(3)]})
+    from odooterm.ui.form import FormScreen
+    driver.app.push(FormScreen(driver.app, "sale.order", order))
+    driver.send("IDLE")
+    screen, pressed = driver.app.screen, []
+    monkeypatch.setattr(screen, "_execute", lambda node, model, ids, names: pressed.append(names["sequence"]))
+    lines = screen.record.data["order_line"]
+    lines.ensure()
+
+    def press(line):
+        driver.app.push(LineScreen(driver.app, screen, line, screen.record.snapshot()))
+        driver.do(lambda: driver.app.screen.press(None))
+    try:
+        lines.records[0].set("name", "Zz gewijzigd", onchange=False)
+        press(lines.records[0])
+        assert pressed == [48]
+        lines = screen.record.data["order_line"]
+        lines.ensure()
+        lines.new({})  # stays empty and is left out
+        for number in range(2):
+            new = lines.new({"default_display_type": "line_note"})
+            new.set("name", f"Zz nieuw {number}", onchange=False)
+            new.set("sequence", 5 - number, onchange=False)
+        press(lines.records[-2])
+        assert pressed == [48, 5]
+    finally:
+        session.call("sale.order", "unlink", [order])
+
+
+def test_favourite_keeps_the_formula(driver, session):
+    screen = open_action(driver, "sale.action_orders")
+    state = screen.search
+    mine = next(item for item in state.search.filters if "uid" in str(item.domain) and not item.date)
+    dated = next(item for item in state.search.filters if item.date)
+    try:
+        for period in ("today", "week"):
+            state.clear()
+            state.toggle(mine)
+            state.toggle_period(dated, period)
+            domain = state.domain()
+            driver.send("F7", "RIGHT", "RIGHT", "END", *["DOWN"] * len(state.favorites), "ENTER", f"=Zz {period}", "ENTER", "ENTER")
+            saved = session.call("ir.filters", "search_read", [["name", "=", f"Zz {period}"]], ["domain"])[0]["domain"]
+            assert "uid" in saved and "context_today()" in saved
+            state.use_favorite(next(f for f in state.favorites if f["name"] == f"Zz {period}"))
+            assert sorted(map(str, state.domain())) == sorted(map(str, domain))
+    finally:
+        session.call("ir.filters", "unlink", session.call("ir.filters", "search", [["name", "like", "Zz "]]))
+
+
+def test_typed_text_does_not_disappear(driver, session):
+    from odooterm.ui.dialogs import TextEditor
+    answers = []
+    driver.do(lambda: driver.term.keys.extend(["x", "ESC", "ENTER", "y", "F2"]) or answers.append(driver.app.dialog(TextEditor("T", ""))))
+    assert answers == ["xy"]
+    driver.do(lambda: driver.term.keys.extend(["x", "ESC", "RIGHT", "ENTER"]) or answers.append(driver.app.dialog(TextEditor("T", ""))))
+    driver.do(lambda: driver.term.keys.extend(["ESC"]) or answers.append(driver.app.dialog(TextEditor("T", "oud"))))
+    assert answers == ["xy", None, None]
+
+
+def test_delete_shows_names_and_copy_follows_the_view(driver, session, partners):
+    screen = partner_list(driver, partners)
+    driver.shown.clear()
+    driver.auto_escape = True
+    driver.send("4", "4", "ENTER")
+    assert "Zz test 0" in "".join(driver.shown) and "Zz test 1" in "".join(driver.shown) and "Zz test 2" not in driver.shown[-1].split("definitief")[1].split("└")[0]
+    driver.auto_escape = False
+    assert session.call("res.partner", "search_count", [["id", "in", partners]]) == 3
+    screen.root.attrs["duplicate"] = "0"
+    driver.send("HOME", "3", "ENTER")
+    assert "niets kopiëren" in driver.app.status
+
+
+def test_password_in_a_list(driver, partners, session):
+    session.call("res.partner", "write", partners, {"ref": "geheim"})
+    screen = partner_list(driver, partners)
+    column = screen.visible_columns()[0]
+    assert "Zz test 0" in screen._cell(screen.rows[0].data, column)
+    column.node.attrs["password"] = "1"
+    assert screen._cell(screen.rows[0].data, column) == "********"
+    assert "Zz test 0" not in "".join(text for _, text in screen.copies() if "\t" in text)
+
+
+def test_scanner_after_an_error(driver, session, scanned, monkeypatch):
+    from odooterm.rpc import ServerError
+    from odooterm.ui.scanner import Scanner
+    codes, ids = scanned
+    scanner, call = Scanner(driver.app), session.call
+    monkeypatch.setattr(session, "call", lambda *args, **kwargs: (_ for _ in ()).throw(ServerError("busy", "psycopg2.OperationalError")))
+    with pytest.raises(ServerError):
+        scanner.products(codes[0])
+    monkeypatch.setattr(session, "call", call)
+    assert [product.id for product in scanner.products(codes[0])] == [ids[0]]
+
+
+def test_calendar_tells_what_is_missing(driver, session, monkeypatch):
+    from odooterm.ui import agenda
+    monkeypatch.setattr(agenda, "LIMIT", 1)
+    events = session.call("calendar.event", "create", [
+        {"name": f"Zz afspraak {n}", "start": "2031-03-05 10:00:00", "stop": "2031-03-05 11:00:00"} for n in range(3)])
+    try:
+        screen = open_action(driver, "calendar.action_calendar_event")
+        screen.day = dt.date(2031, 3, 5)
+        driver.do(screen.reload)
+        assert "2 niet getoond" in driver.send("IDLE")
+    finally:
+        session.call("calendar.event", "unlink", events)
+
+
+def test_endless_actions_are_reported(driver, session, monkeypatch):
+    monkeypatch.setattr(session, "run_action", lambda *args: {"type": "ir.actions.server", "id": 1})
+    driver.do(lambda: driver.app.actions.run({"type": "ir.actions.server", "id": 1}))
+    assert "vervolgacties" in driver.app.status

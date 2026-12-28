@@ -88,24 +88,41 @@ def _check_method(base, name: str, args: list) -> None:
         raise ExprError("text too long")
 
 
+_zone: dt.tzinfo | None = None  #: of the Odoo user; without it the time of this computer counts
+
+
+def use_timezone(zone: dt.tzinfo | None) -> None:
+    """The time zone in which "today" and "now" are meant."""
+    global _zone
+    _zone = zone
+
+
+def _now() -> dt.datetime:
+    return dt.datetime.now(_zone).replace(tzinfo=None)
+
+
+def _today() -> dt.date:
+    return _now().date()
+
+
 def _combine(date, time=dt.time()):
     return dt.datetime.combine(date, time)
 
 
 def _strftime(fmt: str) -> str:
     _check_method(None, "strftime", [fmt])
-    return dt.datetime.now().strftime(fmt)
+    return _now().strftime(fmt)
 
 
-_DATE = _Namespace(today=dt.date.today, __call__=dt.date)
-_DATETIME = _Namespace(now=dt.datetime.now, today=dt.datetime.now, combine=_combine, __call__=dt.datetime)
+_DATE = _Namespace(today=_today, __call__=dt.date)
+_DATETIME = _Namespace(now=_now, today=_now, combine=_combine, __call__=dt.datetime)
 _BUILTINS: dict[str, Any] = {
     "True": True, "False": False, "None": None, "true": True, "false": False,
     "datetime": _Namespace(datetime=_DATETIME, date=_DATE, time=dt.time, timedelta=dt.timedelta,
-                           now=dt.datetime.now, combine=_combine),
+                           now=_now, combine=_combine),
     "date": _DATE, "timedelta": dt.timedelta, "relativedelta": relativedelta,
     "time": _Namespace(strftime=_strftime),
-    "context_today": dt.date.today,
+    "context_today": _today,
     "len": len, "bool": bool, "int": int, "float": float, "str": str, "abs": abs,
     "min": min, "max": max, "set": lambda items=(): list(dict.fromkeys(items)),
     "list": list, "tuple": tuple, "round": round, "any": any, "all": all, "sum": sum,
@@ -205,7 +222,7 @@ class _Evaluator:
         if name in _BUILTINS:
             return _BUILTINS[name]
         if name in ("current_date", "today"):
-            return dt.date.today().strftime("%Y-%m-%d")
+            return _today().strftime("%Y-%m-%d")
         if name == "now":
             return dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
         if self.lenient:
@@ -232,7 +249,7 @@ class _Evaluator:
         if isinstance(node.func, ast.Attribute):
             base, name = self.run(node.func.value), node.func.attr
             if name == "to_utc" and isinstance(base, dt.datetime):
-                return base.astimezone(dt.timezone.utc).replace(tzinfo=None)
+                return (base.replace(tzinfo=_zone) if _zone else base).astimezone(dt.timezone.utc).replace(tzinfo=None)
             for kind in type(base).__mro__:
                 if name in _METHODS.get(kind, ()):
                     _check_method(base, name, [*args, *kwargs.values()])
@@ -427,3 +444,18 @@ def normalize(items: list) -> list:
             expected -= 1
         result.append(item)
     return result
+
+
+class _Term(list):
+    """One condition of a domain, as text."""
+
+
+def join_text(*domains: str, operator: str = "&") -> str:
+    """The same as ``join`` for domains as text, so that ``uid`` and today keep their meaning."""
+    parts = []
+    for text in domains:
+        tree = _parse(text)
+        if not isinstance(tree, (ast.List, ast.Tuple)):
+            raise ExprError(f"not a list: {text!r}")
+        parts.append([node.value if isinstance(node, ast.Constant) else _Term([ast.unparse(node)]) for node in tree.elts])
+    return "[" + ", ".join(item[0] if isinstance(item, _Term) else repr(item) for item in join(*parts, operator=operator)) + "]"

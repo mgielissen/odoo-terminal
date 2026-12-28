@@ -55,7 +55,7 @@ class AnalysisScreen(LiveScreen):
         if self.search.extra_context:
             self._use_favorite()
         self.table: list[tuple[tuple, str, dict]] = []
-        self.headers: list[str] = []  #: names of the columns; each has a figure for every measure
+        self.headers: list[Any] = []  #: the columns as (value, name) and TOTAL; each has a figure for every measure
         self.index = self.top = self.left = 0
         self.loaded = False
 
@@ -197,15 +197,21 @@ class AnalysisScreen(LiveScreen):
             return clean(dict(map(tuple, meta["selection"])).get(value, value))
         return clean(value)
 
+    def _group_key(self, group: dict, by: str) -> tuple[Any, str]:
+        """What a group stands for and its name; two customers can have the same name."""
+        value = group[by]
+        key = value[0] if isinstance(value, (list, tuple)) and value else value
+        return key, self._label(value, self.metas.get(by.split(":")[0], {}))
+
     def reload(self) -> None:
         self.loaded = True
         rows = [self.search.group_spec(g) for g in self.rows_by]
         cols = [self.search.group_spec(g) for g in self.cols_by[:1]]
         aggregates = self._aggregates()
-        headers: dict[str, None] = {}
+        headers: dict[tuple, None] = {}
         table: dict[tuple, dict] = {}
 
-        def store(entry: dict, name: str, group: dict) -> None:
+        def store(entry: dict, name: Any, group: dict) -> None:
             for measure, aggregate in aggregates.items():
                 entry["values"][name, measure] = group.get(aggregate) or 0
 
@@ -213,10 +219,10 @@ class AnalysisScreen(LiveScreen):
             # a chart also shows the months without records
             fill = {"fill_temporal": True} if self.mode == "graph" and len(by) == 1 and not column else None
             for group in self._groups([*by, *([column] if column else [])], fill):
-                path = tuple(self._label(group[g], self.metas.get(g.split(":")[0], {})) for g in by)
+                path = tuple(self._group_key(group, g) for g in by)
                 entry = table.setdefault(path, {"values": {}, "domain": None})
                 if column:
-                    name = self._label(group[column], self.metas.get(column.split(":")[0], {}))
+                    name = self._group_key(group, column)
                     headers.setdefault(name)
                     store(entry, name, group)
                 else:
@@ -229,7 +235,7 @@ class AnalysisScreen(LiveScreen):
         total = {"values": {}, "domain": []}
         if cols:
             for group in self._groups(cols):
-                name = self._label(group[cols[0]], self.metas.get(cols[0].split(":")[0], {}))
+                name = self._group_key(group, cols[0])
                 headers.setdefault(name)
                 store(total, name, group)
             self._order_headers(headers, cols[0])
@@ -241,14 +247,14 @@ class AnalysisScreen(LiveScreen):
         def walk(prefix: tuple) -> None:
             for path, entry in table.items():
                 if len(path) == len(prefix) + 1 and path[: len(prefix)] == prefix:
-                    ordered.append((path, "  " * len(prefix) + path[-1], entry))
+                    ordered.append((path, "  " * len(prefix) + path[-1][1], entry))
                     walk(path)
         walk(())
         self.table = [*ordered, ((), tr("Totaal"), total)]
 
     def _order_headers(self, headers: dict, column: str) -> None:
         """Put columns in the order in which Odoo returns them."""
-        order = [self._label(g[column], self.metas.get(column.split(":")[0], {})) for g in self._groups([column])]
+        order = [self._group_key(group, column) for group in self._groups([column])]
         for name in sorted(headers, key=lambda n: order.index(n) if n in order else len(order)):
             headers[name] = headers.pop(name)
 
@@ -256,8 +262,8 @@ class AnalysisScreen(LiveScreen):
         self.reload()
 
     @staticmethod
-    def _header(name: str) -> str:
-        return tr("Totaal") if name == TOTAL else clean(name)
+    def _header(name: Any) -> str:
+        return tr("Totaal") if name == TOTAL else name[1]
 
     def _format(self, value: Any, measure: str = "") -> str:
         if value is None:
@@ -319,7 +325,7 @@ class AnalysisScreen(LiveScreen):
         if len(self.table) == 1:
             term.put(top + 3, 2, tr("Geen gegevens gevonden."), "warn")
 
-    def _figures(self) -> list[tuple[str, str]]:
+    def _figures(self) -> list[tuple[Any, str]]:
         """The columns with numbers: a heading and a measure."""
         return [(header, measure) for header in self.headers for measure in self.measures]
 
@@ -443,7 +449,7 @@ class AnalysisScreen(LiveScreen):
         from .list import ListScreen
         path, _, entry = self.table[self.index]
         action = {**self.action, "domain": expr.join(self.search.domain(), entry["domain"] or []),
-                  "name": f"{self.title}: {path[-1] if path else tr('alles')}", "views": [
+                  "name": f"{self.title}: {path[-1][1] if path else tr('alles')}", "views": [
                       (self.views.get("list") or False, "list"), (self.views.get("form") or False, "form")],
                   "context": {k: v for k, v in self.context.items() if not k.startswith("search_default_") and k != "group_by"}}
         self.app.push(ListScreen(self.app, action))

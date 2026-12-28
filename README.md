@@ -186,7 +186,8 @@ space marks one or more lines and Enter applies them.
 - Dates unfold (`▼`): tick one or more months, quarters and years, or type a range of your own
 - Group by one or more fields; dates by year, quarter, month, week or day. `F8` is a shortcut for grouping
 - Favourites are shared with the browser. Save the current search for yourself, as the first one to show, or for all
-  users; `Del` removes one. In a report a favourite also sets the rows, columns, figure and chart
+  users; `Del` removes one. In a report a favourite also sets the rows, columns, figure and chart.
+  "Today" and "my records" keep that meaning, also tomorrow and for a colleague
 
 **Sorting:** `S` (or `<` and `>`) moves the cursor to the headings. `←` `→` choose a column, Enter sorts and Enter again
 reverses the order; `▲` or `▼` shows it. The previous order comes second, so sort by date and then by customer to see the
@@ -214,6 +215,8 @@ imported again. With marked lines only those are exported.
 one, `Del` skips the column and `N` creates names that do not exist yet, such as a new tag. `T` does a trial that keeps
 nothing and shows what is wrong per line; `F2` does the trial first and only then imports. `F8` is for files that are not
 read well: separator, sheet, dates and numbers. An *External ID* column updates existing records.
+Large files go in parts of 2,000 lines. If a part is refused, the parts before it stay imported; the screen says how many
+lines that are and `F2` goes on after them. Without an *External ID* column, do not import the whole file again.
 
 **A list that keeps itself up to date:** press `R` and choose how often, from every 10 seconds to every 5 minutes, for
 example for a display in the warehouse. The second line shows when the data were fetched; if the server does not answer,
@@ -354,6 +357,8 @@ url = https://erp.example.com
 database = production
 user = jane
 ```
+
+A file that cannot be read is never overwritten: it is kept next to the new one as `config.ini.damaged`.
 
 ## What only the browser can do
 
