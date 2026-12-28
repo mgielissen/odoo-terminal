@@ -114,6 +114,10 @@ class LoginScreen(Screen):
         session = Session(values["url"], values["db"])
         self.app.busy(tr("Verbinden"))
         session.check()
+        # an address that was used before has been approved before
+        risks = session.risks() if not self.app.config.find(session.url) else []
+        if risks and not self.app.confirm("\n\n".join(risks) + "\n\n" + tr("Toch aanmelden?")):
+            return
         self._set("url", session.url)
         self.app.busy(tr("Aanmelden"))
         try:

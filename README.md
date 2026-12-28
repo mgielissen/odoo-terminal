@@ -78,6 +78,8 @@ odoo-term --url https://erp.example.com --user jane
   and to or from `www` are followed.
 - **Http and port numbers:** `http://192.168.1.10:8069` works. Without `http://` or `https://` in front, an address
   with a port is taken as http (https if the port ends in 443) and an address without a port as https.
+  The first time a password would go to another computer over http, or to another server than the one you typed,
+  the program asks first.
 - **Database:** leave it empty if you do not know the name. The server chooses it, as it does in the browser. Only a
   server with several databases asks for a name.
 - **Version:** Odoo 18, 19 and 20 work. The program finds out the version by itself and refuses any other version.
