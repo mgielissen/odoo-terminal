@@ -20,7 +20,7 @@ def dutch_again():
 
 
 def used_texts() -> set[str]:
-    found = {app.HELP, *list_screen.OPTIONS.values(), *dict(search.GRANULARITY).values(), *dict(login.FIELDS).values()}
+    found = {app.HELP, *list_screen.OPTIONS.values(), *dict(search.GRANULARITY).values(), *dict(login.FIELDS).values(), "API-sleutel"}
     for path in SOURCE.rglob("*.py"):
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if isinstance(node, ast.Call) and getattr(node.func, "id", "") in ("tr", "Text") \
