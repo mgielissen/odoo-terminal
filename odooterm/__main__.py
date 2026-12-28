@@ -13,6 +13,7 @@ from . import __version__, i18n
 from .config import Config
 from .i18n import tr
 from .rpc import OdooError, Session, TotpRequired
+from .values import clean
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -60,12 +61,18 @@ def main(argv: list[str] | None = None) -> int:
     if url and user and password:
         session = Session(url, db)
         try:
+            session.check()
+            risks = session.risks() if not config.find(session.url) else []
+            if risks:
+                print(clean(" ".join(risks)), file=sys.stderr)
+                if input(tr("Toch aanmelden?") + f" ({tr('Ja')}/{tr('Nee')}) ").strip().lower() not in ("y", "yes", tr("Ja").lower()):
+                    return 1
             try:
                 session.login(user, password)
             except TotpRequired:
                 session.submit_totp(getpass.getpass(tr("Verificatiecode:") + " "))
         except OdooError as exc:
-            print(exc, file=sys.stderr)
+            print(clean(exc), file=sys.stderr)
             return 1
 
     from .ui.app import App
@@ -75,7 +82,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         app.run()
     except OdooError as exc:  # the server failed before there was a screen to show it on
-        print(exc, file=sys.stderr)
+        print(clean(exc), file=sys.stderr)
         return 1
     finally:
         if app.session:

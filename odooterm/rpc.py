@@ -9,6 +9,7 @@ from __future__ import annotations
 import html
 import http.client
 import http.cookiejar
+import ipaddress
 import json
 import re
 import socket
@@ -69,6 +70,36 @@ class ServerError(OdooError):
         return None
 
 
+def _encrypted(url: str) -> bool:
+    return urllib.parse.urlsplit(url).scheme == "https"  # this makes it lower case
+
+
+def _same_host(first: str, second: str) -> bool:
+    return urllib.parse.urlsplit(first).hostname == urllib.parse.urlsplit(second).hostname
+
+
+def _is_local(url: str) -> bool:
+    """Does the address stay on this computer?"""
+    host = urllib.parse.urlsplit(url).hostname or ""
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return host == "localhost" or host.endswith(".localhost")
+
+
+class _SafeRedirect(urllib.request.HTTPRedirectHandler):
+    """Never go from https to http, because that would send the session cookie in the clear."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if _encrypted(req.full_url) and not _encrypted(newurl):
+            if not _same_host(req.full_url, newurl):
+                raise ConnectionFailed(tr("{url} stuurt door naar een onbeveiligd adres: {target}", url=req.full_url, target=newurl))
+            # Odoo behind a proxy that does not know about https; the right address is the one already in use
+            old, new = urllib.parse.urlsplit(req.full_url), urllib.parse.urlsplit(newurl)
+            newurl = urllib.parse.urlunsplit(new._replace(scheme="https", netloc=old.netloc))
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
         return None
@@ -81,6 +112,8 @@ def normalize_url(url: str) -> str:
         # a port of its own, such as 8069, is Odoo without a proxy in front of it and so without https
         plain = host in ("localhost", "127.0.0.1", "[") or (port.isdigit() and not port.endswith("443"))
         url = ("http://" if plain else "https://") + url
+    scheme, mark, rest = url.partition("://")
+    url = scheme.lower() + mark + rest
     # An address copied from the browser: /odoo/sales/12, /web#action=1, /web/login?redirect=...
     return re.sub(r"((?<!/)/(web|odoo)(/[^?#]*)?)?([?#].*)?$", "", url, count=1).rstrip("/")
 
@@ -112,7 +145,7 @@ class Session:
     """A logged-in user on one Odoo database."""
 
     def __init__(self, url: str, db: str = "", timeout: float = 120.0) -> None:
-        self.url = normalize_url(url)
+        self.url = self.typed_url = normalize_url(url)
         self.db = db
         self.timeout = timeout
         self.info: dict = {}
@@ -121,7 +154,7 @@ class Session:
         self.context: dict = {}
         self.jar = http.cookiejar.CookieJar()
         cookies = urllib.request.HTTPCookieProcessor(self.jar)
-        self._opener = urllib.request.build_opener(cookies)
+        self._opener = urllib.request.build_opener(cookies, _SafeRedirect())
         self._opener_raw = urllib.request.build_opener(cookies, _NoRedirect())
         for opener in (self._opener, self._opener_raw):
             opener.addheaders = [("User-Agent", f"odoo-term/{__version__}")]
@@ -226,7 +259,7 @@ class Session:
             if not target:
                 break
             target = urllib.parse.urljoin(self.url + path, target).split("?")[0]
-            if not target.endswith(path) or (self.url.startswith("https:") and not target.startswith("https:")):
+            if not target.endswith(path) or (_encrypted(self.url) and not _encrypted(target)):
                 raise ConnectionFailed(tr("{url} stuurt door naar {target}. Vul het adres van Odoo zelf in.", url=self.url, target=target))
             self.url = target[: -len(path)]
         else:
@@ -238,6 +271,16 @@ class Session:
             raise ConnectionFailed(tr("{url} geeft geen Odoo-antwoord", url=self.url)) from None
         self._require(major, series)
         self._checked = True
+
+    def risks(self) -> list[str]:
+        """What the user should know before a password goes to this address. Call ``check`` first."""
+        found = []
+        if not _same_host(self.typed_url, self.url):
+            found.append(tr("{typed} stuurt door naar een andere server: {url}", typed=self.typed_url, url=self.url))
+        if not _encrypted(self.url) and not _is_local(self.url):
+            found.append(tr("De verbinding met {url} is niet versleuteld. Anderen op het netwerk kunnen uw wachtwoord "
+                            "en gegevens lezen.", url=self.url))
+        return found
 
     def _require(self, major: int, series: str) -> None:
         if major not in SUPPORTED:

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import atexit
+import io
 import json
 import os
 import re
@@ -9,6 +11,7 @@ import shutil
 import subprocess
 import tempfile
 import urllib.parse
+import zipfile
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
 
@@ -48,6 +51,30 @@ def free_path(folder: Path, name: str) -> Path:
         path = folder / f"{Path(safe_name(name)).stem}-{number}{Path(safe_name(name)).suffix}"
         number += 1
     return path
+
+
+#: kinds of files that only hold data; anything else can be a program, or hold one such as a macro
+PLAIN_FILES = {".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".tif", ".tiff", ".heic", ".pdf", ".txt", ".csv",
+               ".docx", ".xlsx", ".pptx", ".mp3", ".mp4", ".ogg", ".wav", ".eml"}
+OFFICE_FILES = {".docx", ".xlsx", ".pptx"}
+#: how archives, old Office files, RTF, markup, scripts and programs start; some programs look at this and not at the name
+OTHER_STARTS = (b"PK", b"\xd0\xcf\x11\xe0", b"{\\rtf", b"<", b"#!", b"[Desktop", b"MZ", b"\x7fELF")
+
+
+def only_data(name: str, content: bytes) -> bool:
+    """Whether a file only holds data, by its name and by what is in it."""
+    kind = Path(name).suffix.lower()
+    if kind not in PLAIN_FILES:
+        return False
+    if kind not in OFFICE_FILES:
+        return not content[:1024].removeprefix(b"\xef\xbb\xbf").lstrip().startswith(OTHER_STARTS)
+    try:
+        with zipfile.ZipFile(io.BytesIO(content)) as archive:
+            parts = [part.lower() for part in archive.namelist()]
+    except (zipfile.BadZipFile, ValueError, NotImplementedError):
+        return False
+    return "[content_types].xml" in parts and not any(
+        word in part for part in parts for word in ("vba", "activex", "embeddings", "macrosheets", "meta-inf/"))
 
 
 def has_desktop() -> bool:
@@ -347,8 +374,13 @@ class Actions:
         elif choice == "print":
             self.print_file(content, name)
         elif choice == "open":
+            file_name = safe_name(name)
+            if not only_data(file_name, content) and not self.app.confirm(
+                    tr("{name} kan een programma bevatten. Open het alleen als u de afzender vertrouwt. Toch openen?", name=file_name)):
+                return
             folder = Path(tempfile.mkdtemp(prefix="odooterm-"))
-            path = folder / safe_name(name)
+            atexit.register(shutil.rmtree, folder, ignore_errors=True)  # the other program may need it until then
+            path = folder / file_name
             path.write_bytes(content)
             open_external(str(path))
             self.app.say(tr("Geopend: {name}", name=name), "good")

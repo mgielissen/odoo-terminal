@@ -19,6 +19,11 @@ COUNT = "__count"
 TOTAL = "__total"  #: key of the total column
 
 
+def plain_cell(text: str) -> str:
+    """Text that a spreadsheet does not take for a formula."""
+    return f"'{text}" if text.lstrip().startswith(("=", "+", "-", "@")) else text
+
+
 class AnalysisScreen(LiveScreen):
     help = (Text("F8 kiest de rijen, C de kolommen, M de getallen die worden opgeteld. Enter op een rij "
                  "toont de records erachter. G wisselt tussen tabel en grafiek, T kiest de soort grafiek, "
@@ -460,6 +465,8 @@ class AnalysisScreen(LiveScreen):
         buffer = io.StringIO()
         locale = self.app.locale
         writer = csv.writer(buffer, delimiter=";" if locale.decimal == "," else ",")
-        for row in self._rows(lambda value, _: "" if value is None else locale.number(value, 2, group=False)):
-            writer.writerow(row)
+        heads, *rows = self._rows(lambda value, _: "" if value is None else locale.number(value, 2, group=False))
+        writer.writerow([plain_cell(head) for head in heads])
+        for label, *numbers in rows:
+            writer.writerow([plain_cell(label), *numbers])
         self.app.actions.save_file(buffer.getvalue().encode("utf-8-sig"), f"{clean(self.title).lower().replace(' ', '_')}.csv")

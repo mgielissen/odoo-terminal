@@ -343,7 +343,9 @@ class App:
         path = Path(os.environ.get("XDG_STATE_HOME") or "~/.local/state").expanduser() / "odooterm" / "errors.log"
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            with path.open("a", encoding="utf-8") as log:
+            # only for the user: a message can hold data from Odoo
+            with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600), "a", encoding="utf-8") as log:
+                os.fchmod(log.fileno(), 0o600)  # also if an earlier version made the file
                 log.write(f"{dt.datetime.now():%Y-%m-%d %H:%M:%S} {''.join(traceback.format_exception(exc))}\n")
             text += "\n\n" + tr("Details staan in {path}", path=path)
         except OSError:

@@ -11,6 +11,7 @@ import calendar
 import datetime as dt
 import functools
 import operator
+import re
 from typing import Any
 
 
@@ -63,11 +64,36 @@ class _Namespace:
         self.members = members
 
 
+#: a width such as %999999999d would fill the memory
+_FORMAT = re.compile(r"%(\(\w+\))?[-+ #0]*\d{0,3}(\.\d{1,3})?[sdifr%]")
+_WIDE_DATE = re.compile(r"%[^a-zA-Z%]*\d{3}")
+MAX_TEXT = 1_000_000
+
+
+def _modulo(left, right):
+    if isinstance(left, str):
+        if "%" in _FORMAT.sub("", left):
+            raise ExprError("format not allowed")
+        if len(left) + left.count("%") * (len(str(right)) + 1000) > MAX_TEXT:  # 1000: the widest width
+            raise ExprError("text too long")
+    return operator.mod(left, right)
+
+
+def _check_method(base, name: str, args: list) -> None:
+    """Refuse a call of which the result could be far larger than the expression."""
+    if name == "strftime" and args and _WIDE_DATE.search(str(args[0])):
+        raise ExprError("format not allowed")
+    if name == "replace" and isinstance(base, str) and len(args) > 1 and isinstance(args[0], str) and isinstance(args[1], str) \
+            and len(base) + base.count(args[0]) * len(args[1]) > MAX_TEXT:
+        raise ExprError("text too long")
+
+
 def _combine(date, time=dt.time()):
     return dt.datetime.combine(date, time)
 
 
 def _strftime(fmt: str) -> str:
+    _check_method(None, "strftime", [fmt])
     return dt.datetime.now().strftime(fmt)
 
 
@@ -96,7 +122,7 @@ _ATTRIBUTES = {"year", "month", "day", "hour", "minute", "second", "days"}
 
 _BINARY = {
     ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,
-    ast.Div: operator.truediv, ast.FloorDiv: operator.floordiv, ast.Mod: operator.mod,
+    ast.Div: operator.truediv, ast.FloorDiv: operator.floordiv, ast.Mod: _modulo,
 }
 
 
@@ -168,6 +194,8 @@ class _Evaluator:
         return handler(node)
 
     def do_Constant(self, node):
+        if not isinstance(node.value, (str, int, float, type(None))):
+            raise ExprError(f"not allowed: {type(node.value).__name__}")
         return node.value
 
     def do_Name(self, node):
@@ -207,6 +235,7 @@ class _Evaluator:
                 return base.astimezone(dt.timezone.utc).replace(tzinfo=None)
             for kind in type(base).__mro__:
                 if name in _METHODS.get(kind, ()):
+                    _check_method(base, name, [*args, *kwargs.values()])
                     return getattr(base, name)(*args, **kwargs)
         func = self.run(node.func)
         if isinstance(func, _Namespace):
