@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+from ..api import find_key, make_session
 from ..i18n import Text, tr
-from ..rpc import AuthFailed, DatabaseRequired, Session, TotpRequired
+from ..rpc import AuthFailed, DatabaseRequired, Session, TotpRequired, normalize_url
 from ..values import leader, pad
 from .screen import Screen, draw_logo
 from .terminal import LineEdit
@@ -27,6 +28,9 @@ class LoginScreen(Screen):
         if profile:
             values.update(url=profile.url, db=profile.db, user=profile.user)
         values.update(given)
+        self.api = bool(given.get("api") or profile and profile.api)
+        self.key_place = profile.key if profile and profile.api else ""
+        self.key_url = profile.url if profile else ""  #: the only server that key is for
         self.edits = {name: LineEdit(values.get(name, ""), secret=name == "password", select=name != "password")
                       for name, _ in FIELDS}
         self.current = next((i for i, (name, _) in enumerate(FIELDS) if not self.edits[name].text and name != "db"), 3)
@@ -35,7 +39,7 @@ class LoginScreen(Screen):
 
     def keys(self):
         return [("Enter", tr("Aanmelden")), ("Tab", tr("Volgend veld")), ("F4", tr("Kiezen")),
-                ("F3", tr("Stoppen"))]
+                ("F9", tr("Wachtwoord") if self.api else tr("API-sleutel")), ("F3", tr("Stoppen"))]
 
     def draw(self, term, top, height):
         columns = term.size[1]
@@ -50,6 +54,8 @@ class LoginScreen(Screen):
         term.box(y, x, len(FIELDS) + 2, size, self.title)
         for index, (name, label) in enumerate(FIELDS):
             y += 1
+            if name == "password" and self.api:
+                label = "API-sleutel"
             start = term.put(y, x + 3, leader(tr(label), 16), "text") + 1
             edit, room = self.edits[name], x + size - 3 - start
             if index == self.current:
@@ -67,10 +73,16 @@ class LoginScreen(Screen):
             self._move(-1)
         elif key == "F4":
             self._choose(name)
+        elif key == "F9":
+            self.api, self.key_place = not self.api, ""
+            self._set("password", "")
         elif key in ("F3", "F12", "ESC"):
             self.app.running = False
         elif key == "ENTER":
-            empty = next((i for i, (n, _) in enumerate(FIELDS) if not self.edits[n].text and n != "db"), None)
+            if normalize_url(self.edits["url"].text) != normalize_url(self.key_url):
+                self.key_place = ""  # never send it to another server
+            empty = next((i for i, (n, _) in enumerate(FIELDS) if not self.edits[n].text and n != "db"
+                          and not (n == "password" and self.key_place)), None)
             if empty is None:
                 self._login()
             else:
@@ -107,11 +119,13 @@ class LoginScreen(Screen):
             profile = profiles[choice]
             for field, value in (("url", profile.url), ("db", profile.db), ("user", profile.user)):
                 self._set(field, value)
+            self.api, self.key_place, self.key_url = profile.api, profile.key, profile.url
+            self._set("password", "")
             self.current = 3
 
     def _login(self):
         values = {name: edit.text.strip() if name != "password" else edit.text for name, edit in self.edits.items()}
-        session = Session(values["url"], values["db"])
+        session = make_session(self.api, values["url"], values["db"])
         self.app.busy(tr("Verbinden"))
         session.check()
         # an address that was used before has been approved before
@@ -120,8 +134,9 @@ class LoginScreen(Screen):
             return
         self._set("url", session.url)
         self.app.busy(tr("Aanmelden"))
+        password = values["password"] or find_key(self.key_place)
         try:
-            session.login(values["user"], values["password"])
+            session.login(values["user"], password)
         except TotpRequired:
             code = self.app.ask(tr("Tweestapsverificatie"), tr("Code uit uw verificatie-app:"))
             if not code:
@@ -137,5 +152,5 @@ class LoginScreen(Screen):
             self.current = 3
             self.app.say(str(exc), "error")
             return
-        self.app.config.remember(session.url, session.db, values["user"])
+        self.app.config.remember(session.url, session.db, values["user"], self.api)
         self.app.start_session(session)

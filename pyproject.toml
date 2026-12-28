@@ -27,6 +27,7 @@ Issues = "https://github.com/mgielissen/odoo-terminal/issues"
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]
+keyring = ["keyring>=24"]
 
 [project.scripts]
 odoo-term = "odooterm.__main__:main"

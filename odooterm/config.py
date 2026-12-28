@@ -26,6 +26,8 @@ class Profile:
     url: str = ""
     db: str = ""
     user: str = ""
+    api: bool = False  #: log in with an API key instead of a password
+    key: str = ""  #: where the key is in the keyring, as service/account; never the key itself
 
 
 @dataclass
@@ -56,7 +58,7 @@ class Config:
                 config.printer = values.get("printer", "")
             elif kind == "profile" and name:
                 config.profiles[name] = Profile(name, values.get("url", ""), values.get("database", ""),
-                                                values.get("user", ""))
+                                                values.get("user", ""), values.get("method") == "api", values.get("key", ""))
         return config
 
     def save(self) -> None:
@@ -66,7 +68,8 @@ class Config:
             parser["screen"]["printer"] = self.printer
         for profile in self.profiles.values():
             parser[f"profile {profile.name}"] = {"url": profile.url, "database": profile.db,
-                                                 "user": profile.user}
+                                                 "user": profile.user, **({"method": "api"} if profile.api else {}),
+                                                 **({"key": profile.key} if profile.key else {})}
         self.path.parent.mkdir(parents=True, exist_ok=True)
         temporary = self.path.with_suffix(".tmp")
         with os.fdopen(os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as f:
@@ -81,10 +84,10 @@ class Config:
         ordered = ([last] if last else []) + list(self.profiles.values())
         return next((p for p in ordered if normalize_url(p.url) == normalize_url(url)), None)
 
-    def remember(self, url: str, db: str, user: str) -> None:
+    def remember(self, url: str, db: str, user: str, api: bool = False) -> None:
         """Store the login used last as a profile."""
         for profile in self.profiles.values():
-            if (profile.url, profile.db) == (url, db):
+            if (profile.url, profile.db, profile.api) == (url, db, api):
                 profile.user = user
                 self.last = profile.name
                 break
@@ -94,7 +97,7 @@ class Config:
             base = name
             while name in self.profiles:
                 name, number = f"{base}-{number}", number + 1
-            self.profiles[name] = Profile(name, url, db, user)
+            self.profiles[name] = Profile(name, url, db, user, api)
             self.last = name
         try:
             self.save()

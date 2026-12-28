@@ -86,9 +86,29 @@ odoo-term --url https://erp.example.com --user jane
 - **Account:** log in with a user name and password. Two-factor authentication with an app works.
   To turn it on, go to System > My preferences, choose the security tab and scan the QR code on the screen. Logging in
   with only Google, Microsoft or a passkey does not work: set a password in Odoo first. Portal accounts have no access.
+- **API key:** press F9 on the login screen, or see [API key](#api-key).
 - **Private certificate:** `SSL_CERT_FILE=/path/to/ca.pem odoo-term ...`
 
 What you save, confirm or post is real, just like in the browser. Try it on a test copy first.
+
+### API key
+
+For accounts without a password, such as those that log in with Google or Microsoft. Make a key in Odoo under
+My preferences > Security. The key can come from three places:
+
+- the login screen, after F9;
+- the environment variable `ODOO_API_KEY`;
+- the keyring of your computer (`pipx inject odooterm keyring`, then `keyring set SERVICE ACCOUNT`):
+
+```bash
+odoo-term --url https://erp.example.com --db production --user jane --key SERVICE/ACCOUNT
+```
+
+A saved login remembers the place, never the key: add `method = api` and `key = SERVICE/ACCOUNT` to its section.
+
+A key uses Odoo's external API, which can do less than a browser session. Printing reports, importing, exporting
+through Odoo, chat, changing sent messages and the activity counters need a password. Odoo only lets administrators
+open menus this way; others can use Ctrl+G. Odoo plans to remove this API (`/jsonrpc`) in version 22.
 
 ### Over SSH
 
@@ -311,12 +331,13 @@ Under System > Screen colour, or with `--color`: `green`, `amber`, `white`, `ibm
 |---|---|
 | `odoo-term NAME` | Use a saved login |
 | `--url`, `--db`, `--user` | Server, database and user |
+| `--api`, `--key` | Log in with an API key, and its place in the keyring |
 | `--action` | Open an action right away, for example `sale.action_orders` |
 | `--color` | Colour scheme |
 | `--config` | Another configuration file |
 | `--version`, `--help` | Version, and all options |
 
-The environment variables `ODOO_URL`, `ODOO_DB`, `ODOO_USER` and `ODOO_PASSWORD` work too.
+The environment variables `ODOO_URL`, `ODOO_DB`, `ODOO_USER`, `ODOO_PASSWORD` and `ODOO_API_KEY` work too.
 
 ### Configuration file
 
