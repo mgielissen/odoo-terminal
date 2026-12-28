@@ -317,7 +317,7 @@ in you start in your default company.
 ### Language
 
 The login screen is in English. After logging in everything follows the language of the Odoo user: English, Dutch,
-German or French. With any other language Odoo's own texts stay in that language and those of the program are in
+German, French or Italian. With any other language Odoo's own texts stay in that language and those of the program are in
 English. Change the language under System > My preferences in Odoo.
 
 ### Colours
