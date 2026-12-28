@@ -534,8 +534,8 @@ class App:
     def choose(self, title: str, items: list[tuple[Any, str]], current: Any = None) -> Any:
         return self.dialog(Choice(title, items, current=current)) if items else None
 
-    def ask(self, title: str, label: str, text: str = "", check: Callable | None = None) -> Any:
-        return self.dialog(Prompt(title, label, text, check=check))
+    def ask(self, title: str, label: str, text: str = "", check: Callable | None = None, *, secret: bool = False) -> Any:
+        return self.dialog(Prompt(title, label, text, secret=secret, check=check))
 
     def menu_items(self) -> list[tuple[dict, str]]:
         """All menus with an action, with their full path."""

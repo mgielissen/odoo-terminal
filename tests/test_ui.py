@@ -1716,6 +1716,19 @@ def test_password_in_a_list(driver, partners, session):
     assert "Zz test 0" not in "".join(text for _, text in screen.copies() if "\t" in text)
 
 
+def test_password_for_several_lines(driver, session, partners):
+    session.call("res.partner", "write", partners[:1], {"email": "oudgeheim"})
+    screen = partner_list(driver, partners)
+    column = next(column for column in screen.columns if column.name == "email")
+    column.node.attrs["password"] = screen.fields["email"].node.attrs["password"] = "1"
+    end, frames = driver.term.end, []
+    driver.term.end = lambda: frames.append(driver.term.text) or end()
+    driver.send("A", "F2", f"={column.label}", "ENTER", "=nieuwgeheim", "ENTER", "RIGHT", "ENTER")
+    assert {row["email"] for row in session.call("res.partner", "read", partners, ["email"])} == {"nieuwgeheim"}
+    seen = "\n".join(frames)
+    assert "geheim" not in seen and "***********" in seen
+
+
 def test_scanner_after_an_error(driver, session, scanned, monkeypatch):
     from odooterm.rpc import ServerError
     from odooterm.ui.scanner import Scanner

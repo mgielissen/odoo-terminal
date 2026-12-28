@@ -66,7 +66,7 @@ class MultiEdit(FieldEditor):
         draft.changed = {}
         if is_tags(info):
             draft.data[name] = Lines(draft, info)
-        elif len(texts) > 1:
+        elif len(texts) > 1 or info.secret:  # stars do not tell whether passwords are the same
             draft.data[name] = False
         if not self._ask(draft, info) or name not in (values := draft.changes()):
             return []
@@ -102,7 +102,7 @@ class MultiEdit(FieldEditor):
             value = self.app.dialog(TextEditor(title, draft.data.get(info.name) or ""))
         else:
             text = self.initial_text(draft, info) if draft.data.get(info.name) is not False else ""
-            answer = self.app.ask(title, tr("Nieuwe waarde:"), text,
+            answer = self.app.ask(title, tr("Nieuwe waarde:"), text, secret=info.secret,
                                   check=lambda new: (parse(new, info.meta, self.app.locale, info.widget),))
             value = answer[0] if answer else None
         if value is None:
