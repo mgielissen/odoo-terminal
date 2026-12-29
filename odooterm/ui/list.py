@@ -289,6 +289,8 @@ class ListScreen(LiveScreen):
             return tr("Nee") if meta.get("type") == "boolean" else tr("Geen")
         if isinstance(value, (list, tuple)):
             return clean(value[-1])
+        if arch.is_secret(name, meta.get("type", "")):
+            return "********"
         if meta.get("type") == "boolean":
             return tr("Ja")
         return display(value, meta, self.app.locale) or clean(value)

@@ -19,6 +19,11 @@ TAG_WIDGETS = {"many2many_tags", "many2many_checkboxes", "many2many_tags_avatar"
 SKIP_WIDGETS = {"image", "contact_image", "handle", "mail_thread", "kanban_color_picker", "color",
                 "color_picker", "web_ribbon", "dashboard_graph", "picking_type_dashboard_graph", "gauge",
                 "journal_dashboard_graph", "signature", "background_image", "image_url", "account_onboarding"}
+#: widgets that hide what is typed; the user can add those of other modules in the settings
+SECRET_WIDGETS = {"password", "password_meter"}
+_extra_secret_widgets: set[str] = set()
+#: names of text fields that hold a secret, for views that do not say so
+SECRET_NAME = re.compile(r"(^|_)(password|passwd|passphrase|pwd|secret|r?token|(api|access|private|secret|hmac)_?key)_?\d*$")
 STATUS_WIDGETS = ("statusbar", "statusbar_duration", "rotting_statusbar_duration", "project_task_state_selection")
 #: fields for which Odoo has its own JavaScript step; the plain field always works
 REPLACE_COLUMN = {("sale.order.line", "product_template_id"): "product_id",
@@ -31,6 +36,22 @@ WEB_BUTTONS = {"action_buy_credits", "action_buy_sms_credits", "action_customer_
                "action_test_script", "action_test_survey", "action_view_speedscope", "action_visit_page",
                "action_visit_page_statistics", "l10n_in_edi_buy_iap", "open_website_url", "preview_invoice",
                "preview_self_order_app"}
+
+
+def hide_widgets(names: set[str]) -> None:
+    """Also hide the values of fields with these widgets."""
+    global _extra_secret_widgets
+    _extra_secret_widgets = set(names)
+
+
+def is_secret(name: str, kind: str, widget: str = "", node: "Node | None" = None) -> bool:
+    """Whether a field holds a password or key, which is never shown."""
+    if widget in SECRET_WIDGETS or widget in _extra_secret_widgets:
+        return True
+    if node is not None and node.get("password") is not None:
+        return node.flag("password")
+    # with a copy button the text is there to be read, such as the key for two-factor authentication
+    return kind == "char" and not widget.startswith("CopyClipboard") and bool(SECRET_NAME.search(name))
 
 
 class Node:
@@ -164,7 +185,7 @@ class FieldInfo:
     @property
     def secret(self) -> bool:
         """A password: never show what it is."""
-        return self.widget == "password" or (self.node is not None and self.node.flag("password"))
+        return is_secret(self.name, self.type, self.widget, self.node)
 
 
 def field_info(node: Node, meta: dict) -> FieldInfo:
@@ -579,7 +600,7 @@ class Column:
     @property
     def secret(self) -> bool:
         """A password: never show what it is."""
-        return self.widget == "password" or self.node.flag("password")
+        return is_secret(self.name, self.meta.get("type", "char"), self.widget, self.node)
 
     @property
     def fixed(self) -> bool:

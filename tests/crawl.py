@@ -1,10 +1,15 @@
 """Open every menu of an Odoo database and report everything that goes wrong.
 
-    python tests/crawl.py http://127.0.0.1:8919 demo admin admin [search word]
+    python tests/crawl.py [--server-actions] http://127.0.0.1:8919 demo admin admin [search word]
+
+Only for a server on this computer. Menus that start a server action are left out, because opening one runs it: that can be
+the stock scheduler, a mail synchronisation or a paid service. On a database that may be thrown away, --server-actions
+opens them too.
 """
 
 from __future__ import annotations
 
+import argparse
 import collections
 import sys
 import tempfile
@@ -16,7 +21,7 @@ sys.path[:0] = [str(Path(__file__).parents[1]), str(Path(__file__).parent)]
 
 from harness import Driver
 
-from odooterm.rpc import Session
+from odooterm.rpc import Session, _is_local
 from odooterm.ui.activities import ActivityScreen
 from odooterm.ui.agenda import AgendaScreen
 from odooterm.ui.kanban import KanbanScreen
@@ -25,11 +30,23 @@ from odooterm.ui.form import FormScreen
 from odooterm.ui.list import ListScreen
 
 
-def main() -> int:
-    url, db, user, password, *rest = sys.argv[1:]
-    needle = rest[0].lower() if rest else ""
-    session = Session(url, db)
-    session.login(user, password)
+def runs_code(menu: dict) -> bool:
+    """Opening this menu runs a server action."""
+    return menu.get("actionModel") == "ir.actions.server"
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Open every menu of an Odoo database and report everything that goes wrong.")
+    for name in ("url", "db", "user", "password"):
+        parser.add_argument(name)
+    parser.add_argument("word", nargs="?", default="", help="only menus with this word in their name")
+    parser.add_argument("--server-actions", action="store_true", help="also open menus that run a server action")
+    args = parser.parse_args(argv)
+    needle = args.word.lower()
+    session = Session(args.url, args.db)
+    if not _is_local(session.url):
+        parser.error(f"{session.url} is not on this computer; use a test server here")
+    session.login(args.user, args.password)
     driver = Driver(session, Path(tempfile.mkdtemp()), 80, 24)
     driver.auto_escape = True
     app = driver.app
@@ -104,8 +121,12 @@ def main() -> int:
         attempt(f"{where} copies", lambda: screen.copies())
 
     items = [(menu, label) for menu, label in app.menu_items() if needle in label.lower()]
+    skipped = []
     for menu, label in items:
         if menu["actionID"] in seen:
+            continue
+        if runs_code(menu) and not args.server_actions:
+            skipped.append(label)
             continue
         seen.add(menu["actionID"])
         app.stack = app.stack[:1]
@@ -136,6 +157,8 @@ def main() -> int:
                     examine(f"{label} > new")
                 del app.stack[depth:]
     print(f"{len(seen)} actions opened: {dict(kinds)}")
+    if skipped:
+        print(f"\n{len(skipped)} SERVER ACTIONS NOT OPENED (--server-actions)", *dict.fromkeys(skipped), sep="\n - ")
     print(f"\n{len(problems)} PROBLEMS")
     for text in dict.fromkeys(problems):
         print(" -", text)

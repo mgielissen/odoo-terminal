@@ -170,6 +170,27 @@ def test_config_with_the_old_dutch_names(tmp_path):
     assert Config.load(path) == old
 
 
+@pytest.mark.parametrize("text, minutes", [("15", 15), ("0", 0), ("-3", 0), ("ten", 15)])
+def test_config_with_a_lock(tmp_path, text, minutes):
+    from odooterm.config import Config
+    path = tmp_path / "config.ini"
+    assert Config.load(path).lock_minutes == 0
+    path.write_text(f"[screen]\nlock_minutes = {text}\n")
+    config = Config.load(path)
+    config.save()
+    assert config.lock_minutes == Config.load(path).lock_minutes == minutes
+
+
+def test_config_with_secret_widgets(tmp_path):
+    from odooterm.config import Config
+    path = tmp_path / "config.ini"
+    path.write_text("[screen]\nsecret_widgets = vault, my_key\n")
+    config = Config.load(path)
+    assert config.secret_widgets == {"vault", "my_key"}
+    config.save()
+    assert Config.load(path) == config
+
+
 @pytest.mark.parametrize("content", [b"[screen\ntheme = amber\n", b"\xff\xfe\x00broken", b"[profile a]\nurl = x\nurl = y\n"])
 def test_damaged_settings_are_kept(tmp_path, content):
     from odooterm.config import Config

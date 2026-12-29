@@ -10,7 +10,8 @@ import traceback
 from pathlib import Path
 from typing import Any, Callable
 
-from .. import expr, i18n
+from .. import arch, expr, i18n
+from ..api import ApiSession
 from ..config import Config
 from ..i18n import tr
 from ..rpc import AuthFailed, OdooError, ServerError, Session, SessionExpired, TotpRequired
@@ -27,6 +28,12 @@ from .terminal import THEMES, Terminal
 #: how old (in seconds) the counters for activities and messages may become
 WORK_AGE = 30
 DESKS = 9  #: that can be open next to each other
+
+
+def clock() -> float:
+    """Seconds that also count while the computer is asleep, where the system can tell."""
+    return time.clock_gettime(time.CLOCK_BOOTTIME) if hasattr(time, "CLOCK_BOOTTIME") else time.monotonic()
+
 
 HELP = """TOETSEN OP ELK SCHERM
 F1         Deze hulp
@@ -51,6 +58,7 @@ of Alt+cijfer (Alt+1 = F1 ... Alt+0 = F10, Alt+- = F11, Alt+= = F12)."""
 class App:
     def __init__(self, config: Config, session: Session | None = None) -> None:
         self.config = config
+        arch.hide_widgets(config.secret_widgets)
         self.session: Session | None = session
         self.locale = Locale()
         self.term: Terminal = None
@@ -65,6 +73,8 @@ class App:
         self.debug = False
         self.status, self.status_style = "", "bright"
         self._drawing = False
+        self.locked = False  #: nothing but the question for the password may be on the screen
+        self.typed_at = clock()  #: when the last key was pressed
         self.errors = 0
         self.start_action: str | None = None
         self.work: dict = {}  #: activities and unread messages
@@ -93,6 +103,7 @@ class App:
         """Go to the main menu after a successful login."""
         from .menu import MenuScreen
         self.session = session
+        self.typed_at = clock()
         session.on_call = self.busy
         self.load_locale()
         self.usable_actions, self.recent, self.debug = {}, [], False
@@ -242,7 +253,7 @@ class App:
         """Process keys until the program stops or ``until`` is closed."""
         while self.running and self.stack and (until is None or any(until in desk for desk in self.desks)):
             self.draw()
-            key = self.term.key(self.screen.wait)
+            key = self.key(self.screen.wait)
             if key:
                 self.status = ""
                 vars(self.screen).pop("wait", None)
@@ -254,6 +265,50 @@ class App:
                 else:
                     screen.wait = 30000  # the server does not answer; do not keep the user waiting
                 self.check_work(WORK_AGE)
+
+    def key(self, timeout: int) -> str:
+        """Wait for a key, and lock the program if that takes too long."""
+        limit = self.config.lock_minutes * 60
+        while limit and not self.locked and self.session and self.session.uid:
+            left = self.typed_at + limit - clock()
+            if left > 0:
+                wait = int(left * 1000) + 1
+                short = timeout < 0 or wait < timeout
+                key = self.term.key(wait if short else timeout)
+                if clock() < self.typed_at + limit:
+                    if key and key != "RESIZE":
+                        self.typed_at = clock()
+                    if key or not short:
+                        return key
+                    continue
+            self.lock()  # a key that came too late, after the computer was asleep, does nothing
+            return "^L"
+        return self.term.key(timeout)
+
+    def lock(self) -> None:
+        """End the session and hide everything until the user logs in again. What was typed is kept."""
+        session = self.session
+        dialogs, self.dialogs, self.locked = self.dialogs, [], True
+        try:
+            self.draw()
+            self.quietly(session.logout)
+            problem = ""
+            while self.running and not session.uid:
+                password = self.dialog(Prompt(tr("Vergrendeld"), problem + tr("Meld opnieuw aan als {user}. Ingevulde gegevens blijven staan.",
+                                                                    user=session.info.get("username") or "") + "\n" +
+                                              (tr("API-sleutel") if isinstance(session, ApiSession) else tr("Wachtwoord")) + ":", secret=True))
+                problem = ""
+                if password is None:
+                    if self.confirm(tr("Programma stoppen? Wat nog niet is opgeslagen, gaat verloren.")):
+                        self.running = False
+                elif password:
+                    try:
+                        self._authenticate(password)
+                    except OdooError as exc:
+                        problem = str(exc) + "\n\n"
+        finally:
+            self.dialogs, self.locked = dialogs, False
+            self.typed_at = clock()
 
     def quietly(self, ask: Callable[[], Any]) -> bool:
         """Ask the server something the user did not ask for: no messages and no long wait."""
@@ -387,30 +442,37 @@ class App:
                                                             "blijven staan.\nWachtwoord:", user=user), secret=True))
         if password is None:
             return
-        companies = self.session.company_ids
         try:
-            try:
-                self.session.login(user, password)
-            except TotpRequired:
-                code = self.ask(tr("Tweestapsverificatie"), tr("Code uit uw verificatie-app:"))
-                if not code:
-                    return
-                self.session.submit_totp(code)
+            if self._authenticate(password):
+                self.say(tr("Weer aangemeld. Herhaal de laatste opdracht."), "good")
         except AuthFailed:
             self.say(tr("Aanmelden mislukt; probeer het opnieuw."), "error")
-            return
-        self.session.set_companies(companies)
-        self.say(tr("Weer aangemeld. Herhaal de laatste opdracht."), "good")
+
+    def _authenticate(self, password: str) -> bool:
+        """Start a new session for the same user. ``False`` if the user gave no verification code."""
+        session, companies = self.session, self.session.company_ids
+        try:
+            session.login(session.info.get("username") or "", password)
+        except TotpRequired:
+            code = self.ask(tr("Tweestapsverificatie"), tr("Code uit uw verificatie-app:"))
+            if not code:
+                return False
+            session.submit_totp(code)
+        session.set_companies(companies)
+        if self.debug:
+            self.quietly(lambda: session.set_debug(True))
+        return True
 
     def draw(self) -> None:
-        if self.screen is not None:
+        if self.screen is not None and not self.locked:
             rows, columns = self.term.size
             screen, height = self.screen, rows - len(self._key_lines(self.screen, columns)) - 3
             self.guard(lambda: screen.prepare(max(1, height)))
         self._drawing = True
         try:
             self.term.begin()
-            self._draw_screen()
+            if not self.locked:
+                self._draw_screen()
             for dialog in self.dialogs:
                 self.term.cursor, self.term.panel = None, True
                 dialog.draw(self.term)
@@ -513,7 +575,7 @@ class App:
                         break
                     dialog.done = False
                 self.draw()
-                key = self.term.key(dialog.poll)
+                key = self.key(dialog.poll)
                 if key == "RESIZE" or key == "^L":
                     self.term.window.clear()
                 elif key:

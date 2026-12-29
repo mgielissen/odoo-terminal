@@ -360,6 +360,33 @@ user = jane
 
 A file that cannot be read is never overwritten: it is kept next to the new one as `config.ini.damaged`.
 
+### Locking after a while
+
+A terminal that stays open, for example in tmux, stays logged in. To lock it after 15 minutes without a key, add this
+under `[screen]` in the configuration file:
+
+```ini
+lock_minutes = 15
+```
+
+The program then ends the session on the server and clears the screen. Log in with your password, or your API key, to go
+on where you were; what you typed is kept. `Esc` stops the program. Without this line, or with `0`, it never locks.
+New messages and lists that keep themselves up to date do not count as a key.
+
+### Passwords and keys on the screen
+
+Passwords show as `********`, on the screen and when copying. That goes for fields that Odoo marks as a password, and for
+text fields with a name such as `api_key`, `client_secret` or `access_token`. An export does contain them.
+
+A module can have a widget of its own that hides a value in the browser only. Name such widgets, with spaces between
+them, under `[screen]` in the configuration file:
+
+```ini
+secret_widgets = my_key_widget vault_password
+```
+
+If a field is hidden that should not be, the view can say so with `password="False"`.
+
 ## What only the browser can do
 
 - Spreadsheet dashboards, web pages and previews, and setting up chat notifications and audio/video. These are
@@ -388,6 +415,9 @@ python3 tests/crawl.py http://127.0.0.1:8919 demo admin admin   # opens every me
 
 Set `ODOO_TEST_URL` and `ODOO_TEST_DB` to run the tests on another server, such as Odoo 18 or 20; the login must be
 `admin`/`admin`. The tests create real data. Never run them against a production database.
+
+`crawl.py` only accepts a server on this computer. It leaves out menus that run a server action, such as the stock
+scheduler; add `--server-actions` to open those too, on a database that may be thrown away.
 
 | File | Contents |
 |---|---|

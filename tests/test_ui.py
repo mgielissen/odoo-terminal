@@ -1716,6 +1716,24 @@ def test_password_in_a_list(driver, partners, session):
     assert "Zz test 0" not in "".join(text for _, text in screen.copies() if "\t" in text)
 
 
+def test_secret_in_a_widget_of_another_module(driver, session, partners):
+    from odooterm import arch
+    session.call("res.partner", "write", partners, {"ref": "oudgeheim"})
+    view = session.call("ir.ui.view", "create", [{"name": "zz", "model": "res.partner", "type": "form", "arch":
+                                                  '<form><field name="ref" widget="vault"/><field name="name"/></form>'}])[0]
+    try:
+        seen = []
+        for widgets in (set(), {"vault"}):
+            arch.hide_widgets(widgets)
+            driver.do(lambda: driver.app.actions.run({"type": "ir.actions.act_window", "res_model": "res.partner", "res_id": partners[0],
+                                                      "views": [[view, "form"]]}))
+            seen.append(driver.send("IDLE") + str(driver.app.screen.copies()))
+        assert "oudgeheim" in seen[0] and "oudgeheim" not in seen[1] and "********" in seen[1]
+    finally:
+        arch.hide_widgets(set())
+        session.call("ir.ui.view", "unlink", [view])
+
+
 def test_password_for_several_lines(driver, session, partners):
     session.call("res.partner", "write", partners[:1], {"email": "oudgeheim"})
     screen = partner_list(driver, partners)
@@ -1759,3 +1777,61 @@ def test_endless_actions_are_reported(driver, session, monkeypatch):
     monkeypatch.setattr(session, "run_action", lambda *args: {"type": "ir.actions.server", "id": 1})
     driver.do(lambda: driver.app.actions.run({"type": "ir.actions.server", "id": 1}))
     assert "vervolgacties" in driver.app.status
+
+
+@pytest.fixture
+def sleeper(driver, monkeypatch):
+    """The keys LATE and SLEPT stand for an hour without a key, and for one that comes after the computer was asleep."""
+    from odooterm.ui import app
+    now, read, frames = [1000.0], driver.term.key, []
+    monkeypatch.setattr(app, "clock", lambda: now[0])
+
+    def key(timeout=-1):
+        frames.append(driver.term.text)
+        found = read(timeout)
+        if found in ("LATE", "SLEPT"):
+            assert timeout > 0
+            now[0] += 3600
+            return "" if found == "LATE" else "F12"
+        return found
+    driver.term.key = key
+    driver.app.config.lock_minutes = 15
+    driver.app.typed_at = now[0]
+    return driver, frames
+
+
+@pytest.mark.parametrize("late", ["LATE", "SLEPT"])
+def test_lock_keeps_what_was_typed(sleeper, session, partners, late):
+    driver, frames = sleeper
+    driver.do(lambda: driver.app.actions.run({"type": "ir.actions.act_window", "res_model": "res.partner", "res_id": partners[0],
+                                              "views": [[False, "form"]]}))
+    driver.app.screen.record.set("ref", "not saved")
+    screen, companies, cookies = driver.app.screen, session.company_ids, {c.name: c.value for c in session.jar}
+    text = driver.send("IDLE", late, "=wrong", "ENTER", "=admin", "ENTER", "IDLE")
+    locked = [frame for frame in frames if "Vergrendeld" in frame]
+    assert locked and not any("Zz test" in frame or "admin@" in frame or "wrong" in frame for frame in locked)
+    assert "Aanmelden mislukt" in " ".join(locked[-1].split())
+    assert driver.app.screen is screen and screen.record.data["ref"] == "not saved" and "Zz test" in text
+    assert session.uid and session.company_ids == companies and {c.name: c.value for c in session.jar} != cookies
+
+
+def test_lock_from_a_dialog(sleeper):
+    driver, frames = sleeper
+    text = driver.send("^G", "=sale", "LATE", "=admin", "ENTER")
+    assert any("Vergrendeld" in frame for frame in frames) and "Vergrendeld" not in text and "sale" in text
+
+
+def test_stop_while_locked(sleeper, session):
+    driver, frames = sleeper
+    driver.send("^G", "LATE", "ESC", "ENTER", "ESC", "RIGHT", "ENTER")  # the first time the answer is no
+    assert not driver.app.running and not session.uid
+    session.login("admin", "admin")
+
+
+def test_keys_postpone_the_lock(sleeper, monkeypatch):
+    driver, frames = sleeper
+    driver.app.config.lock_minutes = 61
+    driver.send("LATE", "DOWN", "LATE", "DOWN")
+    assert not any("Vergrendeld" in frame for frame in frames)
+    driver.send("LATE", "LATE")
+    assert any("Vergrendeld" in frame for frame in frames)

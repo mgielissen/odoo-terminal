@@ -8,7 +8,7 @@ import datetime as dt
 import urllib.parse
 from typing import Any
 
-from ..arch import FieldInfo
+from ..arch import FieldInfo, is_secret
 from ..i18n import tr
 from ..record import Lines, Record
 from ..richtext import Document
@@ -55,7 +55,7 @@ class FieldEditor:
         widget = (node.get("widget") if node is not None else "") or info.widget
         if info.name == "qrcode":
             return tr("<Enter=Tonen>")
-        if widget in ("password",) or (node is not None and node.flag("password")):
+        if is_secret(info.name, info.type, widget, node):
             return "********" if value else ""
         options = info.options.get("currency_field") or info.meta.get("currency_field") or "currency_id"
         currency = record.data.get(options)
