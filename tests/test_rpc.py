@@ -170,6 +170,17 @@ def test_config_with_the_old_dutch_names(tmp_path):
     assert Config.load(path) == old
 
 
+@pytest.mark.parametrize("text, minutes", [("15", 15), ("0", 0), ("-3", 0), ("ten", 15)])
+def test_config_with_a_lock(tmp_path, text, minutes):
+    from odooterm.config import Config
+    path = tmp_path / "config.ini"
+    assert Config.load(path).lock_minutes == 0
+    path.write_text(f"[screen]\nlock_minutes = {text}\n")
+    config = Config.load(path)
+    config.save()
+    assert config.lock_minutes == Config.load(path).lock_minutes == minutes
+
+
 def test_config_with_secret_widgets(tmp_path):
     from odooterm.config import Config
     path = tmp_path / "config.ini"

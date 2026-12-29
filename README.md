@@ -360,6 +360,19 @@ user = jane
 
 A file that cannot be read is never overwritten: it is kept next to the new one as `config.ini.damaged`.
 
+### Locking after a while
+
+A terminal that stays open, for example in tmux, stays logged in. To lock it after 15 minutes without a key, add this
+under `[screen]` in the configuration file:
+
+```ini
+lock_minutes = 15
+```
+
+The program then ends the session on the server and clears the screen. Log in with your password, or your API key, to go
+on where you were; what you typed is kept. `Esc` stops the program. Without this line, or with `0`, it never locks.
+New messages and lists that keep themselves up to date do not count as a key.
+
 ### Passwords and keys on the screen
 
 Passwords show as `********`, on the screen and when copying. That goes for fields that Odoo marks as a password, and for
