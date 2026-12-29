@@ -389,6 +389,9 @@ python3 tests/crawl.py http://127.0.0.1:8919 demo admin admin   # opens every me
 Set `ODOO_TEST_URL` and `ODOO_TEST_DB` to run the tests on another server, such as Odoo 18 or 20; the login must be
 `admin`/`admin`. The tests create real data. Never run them against a production database.
 
+`crawl.py` only accepts a server on this computer. It leaves out menus that run a server action, such as the stock
+scheduler; add `--server-actions` to open those too, on a database that may be thrown away.
+
 | File | Contents |
 |---|---|
 | `odooterm/rpc.py` | Connection, login and differences between Odoo versions |
