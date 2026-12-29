@@ -10,7 +10,7 @@ import traceback
 from pathlib import Path
 from typing import Any, Callable
 
-from .. import expr, i18n
+from .. import arch, expr, i18n
 from ..config import Config
 from ..i18n import tr
 from ..rpc import AuthFailed, OdooError, ServerError, Session, SessionExpired, TotpRequired
@@ -51,6 +51,7 @@ of Alt+cijfer (Alt+1 = F1 ... Alt+0 = F10, Alt+- = F11, Alt+= = F12)."""
 class App:
     def __init__(self, config: Config, session: Session | None = None) -> None:
         self.config = config
+        arch.hide_widgets(config.secret_widgets)
         self.session: Session | None = session
         self.locale = Locale()
         self.term: Terminal = None

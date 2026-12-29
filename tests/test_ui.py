@@ -1716,6 +1716,24 @@ def test_password_in_a_list(driver, partners, session):
     assert "Zz test 0" not in "".join(text for _, text in screen.copies() if "\t" in text)
 
 
+def test_secret_in_a_widget_of_another_module(driver, session, partners):
+    from odooterm import arch
+    session.call("res.partner", "write", partners, {"ref": "oudgeheim"})
+    view = session.call("ir.ui.view", "create", [{"name": "zz", "model": "res.partner", "type": "form", "arch":
+                                                  '<form><field name="ref" widget="vault"/><field name="name"/></form>'}])[0]
+    try:
+        seen = []
+        for widgets in (set(), {"vault"}):
+            arch.hide_widgets(widgets)
+            driver.do(lambda: driver.app.actions.run({"type": "ir.actions.act_window", "res_model": "res.partner", "res_id": partners[0],
+                                                      "views": [[view, "form"]]}))
+            seen.append(driver.send("IDLE") + str(driver.app.screen.copies()))
+        assert "oudgeheim" in seen[0] and "oudgeheim" not in seen[1] and "********" in seen[1]
+    finally:
+        arch.hide_widgets(set())
+        session.call("ir.ui.view", "unlink", [view])
+
+
 def test_password_for_several_lines(driver, session, partners):
     session.call("res.partner", "write", partners[:1], {"email": "oudgeheim"})
     screen = partner_list(driver, partners)

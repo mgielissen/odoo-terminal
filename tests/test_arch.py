@@ -1,3 +1,7 @@
+import xml.etree.ElementTree as ET
+
+import pytest
+
 from odooterm import arch
 
 MODELS = {"m": {"fields": {
@@ -38,3 +42,20 @@ def test_fields_in_an_odoo_20_column_element():
         <field name="c" optional="hide"/></column><column column_invisible="1"><field name="d"/></column></list>""")
     metas = {name: {"type": "char", "string": name.upper()} for name in "abcd"}
     assert [(c.name, c.optional) for c in arch.list_columns(root, metas)] == [("a", False), ("b", False), ("c", True)]
+
+
+@pytest.mark.parametrize("name, kind, widget, attrs, secret", [
+    ("ref", "char", "password", {}, True), ("ref", "char", "password_meter", {}, True), ("ref", "char", "", {"password": "True"}, True),
+    ("ref", "char", "vault", {}, True), ("ref", "char", "other", {}, False), ("ref", "char", "", {}, False),
+    ("google_places_api_key", "char", "", {}, True), ("client_secret", "char", "unknown", {}, True), ("access_token", "char", "", {}, True),
+    ("google_calendar_rtoken", "char", "", {}, True), ("new_password2", "char", "", {}, True),
+    ("reset_password", "boolean", "", {}, False), ("payment_token_id", "many2one", "", {}, False), ("password_hint", "char", "", {}, False),
+    ("secretary", "char", "", {}, False), ("monkey", "char", "", {}, False), ("api_key", "char", "", {"password": "False"}, False),
+    ("secret", "char", "CopyClipboardChar", {}, False)])
+def test_secrets(name, kind, widget, attrs, secret):
+    arch.hide_widgets({"vault"})
+    try:
+        node = arch.Node(ET.Element("field", {"name": name, **attrs}))
+        assert arch.is_secret(name, kind, widget, node) is secret
+    finally:
+        arch.hide_widgets(set())

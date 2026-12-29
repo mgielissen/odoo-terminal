@@ -312,7 +312,8 @@ class AgendaScreen(LiveScreen):
         clock = pad(tr("hele dag"), 11) if entry.whole else entry.begin.strftime("%H:%M") if entry.first == day else "..."
         if not entry.whole and entry.ends:
             clock += "-" + (entry.end.strftime("%H:%M") if entry.last == day else "...")
-        extra = [display(entry.event.get(n), self.metas[n], self.app.locale) for n in self.fields]
+        extra = [display(entry.event.get(n), self.metas[n], self.app.locale) for n in self.fields
+                 if not arch.is_secret(n, self.metas[n]["type"])]
         name = clean(entry.event["display_name"])
         return f"{clock:<11} {name}  " + "  ".join(t for t in extra if t and t not in name)
 

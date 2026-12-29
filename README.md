@@ -360,6 +360,20 @@ user = jane
 
 A file that cannot be read is never overwritten: it is kept next to the new one as `config.ini.damaged`.
 
+### Passwords and keys on the screen
+
+Passwords show as `********`, on the screen and when copying. That goes for fields that Odoo marks as a password, and for
+text fields with a name such as `api_key`, `client_secret` or `access_token`. An export does contain them.
+
+A module can have a widget of its own that hides a value in the browser only. Name such widgets, with spaces between
+them, under `[screen]` in the configuration file:
+
+```ini
+secret_widgets = my_key_widget vault_password
+```
+
+If a field is hidden that should not be, the view can say so with `password="False"`.
+
 ## What only the browser can do
 
 - Spreadsheet dashboards, web pages and previews, and setting up chat notifications and audio/video. These are

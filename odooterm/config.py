@@ -36,6 +36,7 @@ class Config:
     theme: str = "green"
     last: str = ""
     printer: str = ""
+    secret_widgets: set[str] = field(default_factory=set)  #: widgets of other modules for passwords and keys
     profiles: dict[str, Profile] = field(default_factory=dict)
     damaged: bool = False  #: there is a file, but it cannot be read
 
@@ -58,6 +59,7 @@ class Config:
                 config.theme = OLD_NAMES.get(theme, theme)
                 config.last = values.get("last", "")
                 config.printer = values.get("printer", "")
+                config.secret_widgets = set(values.get("secret_widgets", "").replace(",", " ").split())
             elif kind == "profile" and name:
                 config.profiles[name] = Profile(name, values.get("url", ""), values.get("database", ""),
                                                 values.get("user", ""), values.get("method") == "api", values.get("key", ""))
@@ -68,6 +70,8 @@ class Config:
         parser["screen"] = {"theme": self.theme, "last": self.last}
         if self.printer:
             parser["screen"]["printer"] = self.printer
+        if self.secret_widgets:
+            parser["screen"]["secret_widgets"] = " ".join(sorted(self.secret_widgets))
         for profile in self.profiles.values():
             parser[f"profile {profile.name}"] = {"url": profile.url, "database": profile.db,
                                                  "user": profile.user, **({"method": "api"} if profile.api else {}),
